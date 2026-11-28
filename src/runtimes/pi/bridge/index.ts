@@ -5,7 +5,7 @@ import { closeSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
-import { Agent, EnvHttpProxyAgent, install, setGlobalDispatcher } from "undici";
+import { Agent, EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { configureModel, type SearchEvidence } from "./model.js";
 import { providerError } from "./errors.js";
@@ -49,7 +49,8 @@ let stepBudgetExhausted = false;
 let httpIdleTimeoutMs: number | undefined;
 
 // Provider request deadlines and socket idle timeouts are independent. Set
-// both socket limits for the active Run while keeping the pool across Runs.
+// both socket limits for the active Run while keeping the pool across Runs
+// and preserving the fetch implementation used by the host and SDK.
 const dispatcher = process.env.NODE_USE_ENV_PROXY === "1"
   ? new EnvHttpProxyAgent({allowH2: false, proxyTunnel: true})
   : new Agent({allowH2: false});
@@ -59,7 +60,6 @@ setGlobalDispatcher(dispatcher.compose(dispatch => (options, handler) => {
     ...options, headersTimeout: timeout, bodyTimeout: timeout,
   }, handler);
 }));
-install();
 
 const terminalSubmission = (): Obj | undefined => terminalToolRecord;
 const seen = new Set<string>();
