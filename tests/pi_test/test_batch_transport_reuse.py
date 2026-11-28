@@ -115,6 +115,34 @@ def test_failed_task_is_not_retried_and_healthy_later_tasks_reuse(tmp_path, monk
     assert all(p.poll() is not None for p in processes)
 
 
+def test_node_probe_timeout_leaves_later_batch_items_eligible(tmp_path, monkeypatch):
+    from agentloom.runtimes.pi.batch import _TransportPool
+    from agentloom.runtimes.pi.install import PiNodeProbeTimeout
+
+    prepare = _TransportPool._prepare
+    probe_attempts = []
+
+    def prepare_with_timeout(pool):
+        probe_attempts.append(True)
+        if len(probe_attempts) == 1:
+            raise PiNodeProbeTimeout('version', '/fixture/node')
+        return prepare(pool)
+
+    monkeypatch.setattr(_TransportPool, '_prepare', prepare_with_timeout)
+    with model_service() as (url, requests):
+        path = project(tmp_path, url)
+        with bind_config(load_project_config(tmp_path)), Application.open(path.parents[1], project_root=tmp_path) as app:
+            result = app.worker('workflows/root.yaml').map(
+                [WorkItem('slow', {}), WorkItem('healthy', {})], concurrency=1,
+            )
+    first, second = result.outcomes
+    assert first.status == 'failed'
+    assert first.error.retryable is True
+    assert second.status == 'success'
+    assert len(probe_attempts) == 2
+    assert len(requests) == 1
+
+
 def test_cancelled_map_does_not_start_queued_tasks_and_closes_pool(tmp_path, monkeypatch):
     from threading import Event
 

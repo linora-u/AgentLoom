@@ -35,6 +35,7 @@ class _TransportPool:
 
     def acquire(self):
         from agentloom.execution.agent_runtime import AgentRuntimeError
+        from agentloom.runtimes.pi.install import PiNodeProbeTimeout
         from agentloom.runtimes.pi.transport import PiTransport
 
         with self.condition:
@@ -57,6 +58,11 @@ class _TransportPool:
             if self.installation is None:
                 try:
                     self.installation = self.owner.copy().run(self._prepare)
+                except PiNodeProbeTimeout:
+                    # There was no model dispatch. The next WorkItem can probe
+                    # again if this host is still recovering from load.
+                    self.condition.notify_all()
+                    raise
                 except RuntimeError as error:
                     self.installation_error = str(error)
                     raise AgentRuntimeError(str(error), category="configuration") from error

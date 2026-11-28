@@ -13,7 +13,8 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.0.0",
     "@earendil-works/pi-coding-agent": "1.0.0",
-    "ajv": "8.17.1"
+    "ajv": "8.17.1",
+    "undici": "8.10.2"
   },
   "devDependencies": {
     "@types/node": "22.19.0",

@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.pi_test.test_application import model_service, project
+from tests.pi_test.test_application import change_model, model_service, project
 
 
 class CapturedCli(subprocess.Popen):
@@ -92,6 +92,32 @@ def test_real_cli_stdout_contains_only_application_events(tmp_path):
     assert [r["event"] for r in records] == ["run.started", "run.completed"]
     assert "host:" not in stdout and "fixture-secret" not in stdout + stderr
     assert_gone(int(marker.read_text()))
+
+
+def test_real_bridge_projects_model_timeout_to_http_dispatch(tmp_path, monkeypatch):
+    monkeypatch.setenv('NODE_USE_ENV_PROXY', '0')
+    with model_service() as (url, requests):
+        app = project(tmp_path, url)
+        change_model(tmp_path, timeout=1800)
+        env, _ = node_launcher(tmp_path)
+        launcher = tmp_path / 'bin/node'
+        probe = tmp_path / 'dispatch.mjs'
+        result = tmp_path / 'timeouts.json'
+        probe.write_text(f'''
+import {{channel}} from 'node:diagnostics_channel';
+import {{writeFileSync}} from 'node:fs';
+channel('undici:request:create').subscribe(({{request}}) => {{
+  if (request.path === '/v1/chat/completions') {{
+    writeFileSync({str(result)!r}, JSON.stringify([request.headersTimeout, request.bodyTimeout]));
+  }}
+}});
+''')
+        launcher.write_text(launcher.read_text().replace(' "$@"', f' --import "{probe}" "$@"'))
+        child = start_cli(tmp_path, app, env)
+        _, stderr = child.communicate(timeout=20)
+    assert child.returncode == 0, stderr
+    assert len(requests) == 1
+    assert json.loads(result.read_text()) == [1800000, 1800000]
 
 
 @pytest.mark.parametrize("proxy_value,ca_value", [

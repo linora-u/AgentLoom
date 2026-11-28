@@ -381,15 +381,40 @@ def test_node_version_probe_timeout_does_not_select_another_abi(monkeypatch):
     monkeypatch.setattr(install.shutil, 'which', lambda name, path: path + '/node')
 
     def probe(command, **options):
-        commands.append(command)
+        commands.append((command, options['timeout']))
         if command[0] == '/first/node':
             raise subprocess.TimeoutExpired(command, options['timeout'])
         return subprocess.CompletedProcess(command, 0, 'v24.15.0\n', '')
 
     monkeypatch.setattr(install, '_probe', probe)
-    with pytest.raises(RuntimeError, match='version probe timed out'):
+    with pytest.raises(RuntimeError, match='version probe timed out') as raised:
         install.find_node({})
-    assert commands == [['/first/node', '--version']]
+    assert commands == [(['/first/node', '--version'], 5), (['/first/node', '--version'], 30)]
+    assert raised.value.retryable
+
+
+@pytest.mark.parametrize('operation,output', [('version', 'v22.23.3\n'), ('ABI', '127\n')])
+def test_node_probe_recovers_from_a_startup_timeout(monkeypatch, operation, output):
+    from agentloom.runtimes.pi import install
+
+    calls = []
+
+    def probe(command, **options):
+        calls.append((command, options['timeout']))
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(command, options['timeout'])
+        return subprocess.CompletedProcess(command, 0, output, '')
+
+    monkeypatch.setattr(install, '_probe', probe)
+    if operation == 'version':
+        monkeypatch.setattr(install.os, 'get_exec_path', lambda env: ['/fixture'])
+        monkeypatch.setattr(install.shutil, 'which', lambda name, path: '/fixture/node')
+        assert install.find_node({}) == '/fixture/node'
+        command = ['/fixture/node', '--version']
+    else:
+        assert install._node_abi('/fixture/node', {}) == '127'
+        command = ['/fixture/node', '-p', 'process.versions.modules']
+    assert calls == [(command, 5), (command, 30)]
 
 
 def test_unreadable_installation_metadata_is_not_reported_as_missing(installation, monkeypatch):

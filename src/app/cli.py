@@ -135,12 +135,14 @@ def _run_rejected_payload(
     }
 
 
-def _has_transient_provider_error(error: BaseException) -> bool:
-    """Classify trusted provider failures without loading a provider SDK."""
+def _has_retryable_run_error(error: BaseException) -> bool:
+    """Classify transient provider and Node startup failures."""
 
     from agentloom.execution.agent_runtime import AgentRuntimeError
     from agentloom.execution.model_protocol import ModelProtocolError
 
+    pi_install = sys.modules.get("agentloom.runtimes.pi.install")
+    pi_probe_timeouts = () if pi_install is None else (pi_install.PiNodeProbeTimeout,)
     litellm_errors = sys.modules.get("litellm.exceptions")
     transient_types = (
         ()
@@ -183,7 +185,9 @@ def _has_transient_provider_error(error: BaseException) -> bool:
         visited.add(identity)
         if isinstance(current, denied_types):
             return False
-        if isinstance(current, AgentRuntimeError):
+        if isinstance(current, pi_probe_timeouts):
+            transient_seen = current.retryable
+        elif isinstance(current, AgentRuntimeError):
             if current.category != "provider" or not current.retryable:
                 return False
             transient_seen = True
@@ -335,7 +339,7 @@ def run(
                         "harnessing": experiment.to_dict()}, event_stream)
                 click.echo(f"\n{exc}. Resume with --resume-experiment {experiment.experiment_id}", err=True)
                 raise click.exceptions.Exit(130 if experiment.status == "stopped" else 1) from exc
-            retryable = _has_transient_provider_error(exc)
+            retryable = _has_retryable_run_error(exc)
             if not emitted_events:
                 emit_rejected(exc, retryable=retryable)
             click.echo(f"\n Execution failed: {exc}", err=True)
