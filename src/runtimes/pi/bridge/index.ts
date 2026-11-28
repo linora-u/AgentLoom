@@ -5,6 +5,7 @@ import { closeSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
+import { Agent, EnvHttpProxyAgent, install, setGlobalDispatcher } from "undici";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { configureModel, type SearchEvidence } from "./model.js";
 import { providerError } from "./errors.js";
@@ -45,6 +46,21 @@ let terminalToolRecord: Obj | undefined;
 let stepLimit = 80;
 let completedSteps = 0;
 let stepBudgetExhausted = false;
+let httpIdleTimeoutMs: number | undefined;
+
+// Provider request deadlines and socket idle timeouts are independent. Set
+// both socket limits for the active Run while keeping the pool across Runs.
+const dispatcher = process.env.NODE_USE_ENV_PROXY === "1"
+  ? new EnvHttpProxyAgent({allowH2: false, proxyTunnel: true})
+  : new Agent({allowH2: false});
+setGlobalDispatcher(dispatcher.compose(dispatch => (options, handler) => {
+  const timeout = httpIdleTimeoutMs;
+  return dispatch(timeout === undefined ? options : {
+    ...options, headersTimeout: timeout, bodyTimeout: timeout,
+  }, handler);
+}));
+install();
+
 const terminalSubmission = (): Obj | undefined => terminalToolRecord;
 const seen = new Set<string>();
 const callbacks = new Map<string, {runId: string | null; method: string; resolve: (value: Obj) => void; reject: (error: Error) => void}>();
@@ -182,6 +198,7 @@ async function createSession(p: Obj, event: (kind: string, payload: Obj) => void
   }
   const {max_stop_attempts: _maxStopAttempts, max_steps: _maxSteps, ...nativeSettings} = p.runtime_options;
   const settings = SettingsManager.inMemory({
+    httpIdleTimeoutMs: s.timeout * 1000,
     retry: {maxRetries: s.num_retries, baseDelayMs: s.retry_delay * 1000,
       maxAgentDelayMs: s.max_retry_delay * 1000,
       provider: {maxRetries: s.num_retries, timeoutMs: s.timeout * 1000,
@@ -358,6 +375,7 @@ async function run(frame: Frame, abort: AbortController) {
       session?.dispose();
       session = await createSession(p, event);
     }
+    httpIdleTimeoutMs = session.settingsManager.getHttpIdleTimeoutMs();
     if (abort.signal.aborted) throw new Error("Interrupted");
     event("run", {phase: "started", resumed: Boolean(p.checkpoint)});
     unsubscribe = session.subscribe(e => {
@@ -508,6 +526,7 @@ async function run(frame: Frame, abort: AbortController) {
   } finally {
     rejectCallbacks();
     unsubscribe?.();
+    httpIdleTimeoutMs = undefined;
     current = undefined;
     reportSearch = undefined;
     reportTier = undefined;

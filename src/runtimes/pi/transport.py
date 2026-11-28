@@ -20,7 +20,7 @@ from agentloom.execution.agent_runtime import AgentRuntimeError, RuntimeErrorCat
 from agentloom.execution.process import terminate_process_tree
 from agentloom.execution.resources import register_resource
 from agentloom.runtimes.pi.environment import build_pi_subprocess_env
-from agentloom.runtimes.pi.install import find_node, installed_pi_entry
+from agentloom.runtimes.pi.install import PiNodeProbeTimeout, find_node, installed_pi_entry
 from agentloom.runtimes.pi.protocol import (
     BridgeError,
     Cancel,
@@ -57,6 +57,8 @@ class PiTransport:
                 entry = installed_pi_entry(node=node)
             else:
                 node, entry = installation
+        except PiNodeProbeTimeout:
+            raise
         except RuntimeError as exc:
             raise AgentRuntimeError(str(exc), category="configuration") from None
         self.instance_id = instance_id

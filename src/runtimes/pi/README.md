@@ -102,7 +102,7 @@ or protected Shell query mapping are rejected before execution.
 | `context_window`, `input_token_limit`, legacy `max_tokens` | Resolved window is applied before session creation. Legacy YAML `max_tokens` alone preserves its historical budgets and source |
 | `input_token_reserve` | Independent local input planning; default compaction reserve follows it. Clearing a cap retains the reserve; native compaction settings override it |
 | `max_model_output_tokens`, `model_output_capability_source` | Verified output capability only. Subscription catalog metadata remains native; custom unknown capability uses SDK-only `0`, never an HTTP cap or the context window |
-| `timeout` | Converted from seconds to native `retry.provider.timeoutMs`; the SDK owns timeout behavior |
+| `timeout` | Converted from seconds to both the native provider timeout and the HTTP response-header and body-idle timeouts. Native `runtime_options.httpIdleTimeoutMs` can override the socket limits |
 | `num_retries`, `retry_delay`, `max_retry_delay` | Mapped to native retry counts, `baseDelayMs`, `maxAgentDelayMs` and provider `maxRetryDelayMs`; the SDK owns retries and fallback |
 | `requests_per_minute` | No Pi SDK equivalent; Pi does not implement an additional limiter |
 | `context_cache` | Pi's native short/none cache hint; actual cache support is provider-dependent |

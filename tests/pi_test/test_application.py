@@ -163,6 +163,34 @@ def test_real_yaml_pi_no_tools_returns_receipt_and_exact_model_request(tmp_path)
     assert [e["details"]["total_tokens"] for e in events if e["kind"] == "usage"] == [15]
 
 
+@pytest.mark.parametrize('stall_stream', [False, True], ids=['headers', 'body'])
+def test_pi_http_idle_timeout_applies_at_the_socket(tmp_path, stall_stream):
+    from threading import Event, Timer
+
+    from agentloom.app.run import ApplicationRunError
+
+    # Compress the timeout independently of the provider budget to exercise the
+    # real dispatcher on both sides of the response headers.
+    stalled = Event()
+    def release_after_idle_window(_number, _request):
+        Timer(2.5, stalled.set).start()
+
+    with model_service(stall=stalled, stall_stream=stall_stream,
+                       on_request=release_after_idle_window) as (url, requests):
+        app = project(tmp_path, url)
+        config = yaml.safe_load(app.read_text())
+        config['runtime_options']['httpIdleTimeoutMs'] = 100
+        app.write_text(yaml.safe_dump(config))
+        try:
+            with bind_config(load_project_config(tmp_path)):
+                with pytest.raises(ApplicationRunError) as raised:
+                    execute_app(app, file_logging=False)
+        finally:
+            stalled.set()
+    assert len(requests) == 1
+    assert raised.value.original_error.category == 'provider'
+
+
 def test_application_only_models_are_used_and_changes_apply_to_next_run(tmp_path):
     with model_service() as (url, requests):
         app = project(tmp_path, url)

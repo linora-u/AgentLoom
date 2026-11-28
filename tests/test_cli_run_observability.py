@@ -529,6 +529,20 @@ def test_jsonl_allocated_interrupt_keeps_core_terminal_event(
     assert "Interrupted. Use --resume to continue." in result.stderr
 
 
+def test_jsonl_node_probe_timeout_is_retryable_before_dispatch(monkeypatch):
+    from agentloom.runtimes.pi.install import PiNodeProbeTimeout
+
+    def execute(*_args, **_kwargs):
+        raise PiNodeProbeTimeout('version', '/fixture/node')
+
+    monkeypatch.setattr('agentloom.app.runner.execute_app', execute)
+    result = CliRunner().invoke(main, ['run', 'unused.yaml', '--output-format', 'jsonl'])
+    assert result.exit_code == 75
+    record = json.loads(result.stdout)
+    assert record['event'] == 'run.rejected'
+    assert record['error']['retryable'] is True
+
+
 def test_jsonl_transient_provider_failure_keeps_tempfail_exit_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

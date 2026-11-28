@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from agentloom.execution.agent_runtime import AgentRuntimeError
 from agentloom.runtimes.pi.environment import build_pi_subprocess_env
 from agentloom.runtimes.pi.metadata import (
     BRIDGE_VERSION,
@@ -37,6 +38,20 @@ SDK_PACKAGE = "@earendil-works/pi-coding-agent"
 SDK_AI_PACKAGE = "@earendil-works/pi-ai"
 READY_MANIFEST = "ready.json"
 MAX_FRAME_BYTES = 8 * 1024 * 1024
+NODE_PROBE_TIMEOUT = 5
+NODE_PROBE_RETRY_TIMEOUT = 30
+
+
+class PiNodeProbeTimeout(AgentRuntimeError):
+    """A read-only Node startup probe timed out before the bridge launched."""
+
+    def __init__(self, operation: str, node: str):
+        super().__init__(
+            f"Pi Node.js {operation} probe timed out on both attempts "
+            f"({NODE_PROBE_TIMEOUT}s and {NODE_PROBE_RETRY_TIMEOUT}s): {node}",
+            category="configuration",
+            retryable=True,
+        )
 
 
 def _probe(command, **options):
@@ -86,10 +101,17 @@ def _fingerprint(bridge: Path) -> str:
 
 
 def _node_probe(node: str, arguments: list[str], env: dict[str, str], operation: str):
+    command = [node, *arguments]
+    options = dict(env=env, capture_output=True, text=True, check=True)
     try:
-        return _probe([node, *arguments], env=env, capture_output=True, timeout=5, text=True, check=True)
+        try:
+            return _probe(command, timeout=NODE_PROBE_TIMEOUT, **options)
+        except subprocess.TimeoutExpired:
+            # A loaded host can delay even --version. Retry the same executable
+            # before concluding anything about the configured runtime.
+            return _probe(command, timeout=NODE_PROBE_RETRY_TIMEOUT, **options)
     except subprocess.TimeoutExpired as error:
-        raise RuntimeError(f"Pi Node.js {operation} probe timed out after 5 seconds: {node}") from error
+        raise PiNodeProbeTimeout(operation, node) from error
     except subprocess.CalledProcessError as error:
         # Provider/npm output can contain credentials; report only the exit code.
         raise RuntimeError(f"Pi Node.js {operation} probe exited with code {error.returncode}: {node}") from error
