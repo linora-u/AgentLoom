@@ -18,6 +18,8 @@ import time
 
 import yaml
 
+from agentloom.runtimes.pi.metadata import SDK_VERSION
+
 PROFILES = ["powerful", "powerful2", "powerful3", "powerful4",
             "responses_powerful", "responses_powerful2", "responses_powerful3", "responses_powerful4"]
 TASKS = [
@@ -88,7 +90,7 @@ def campaign(destination: Path, source: Path, limit: int):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         records = list(pool.map(run, jobs))
-    report = {"sdk": "1.0.0", "entry": "execute_app with real YAML and builtin registry",
+    report = {"sdk": SDK_VERSION, "entry": "execute_app with real YAML and builtin registry",
               "profile_overrides": {}, "cases": records, "passed": sum(r["passed"] for r in records), "total": len(records)}
     (destination / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     return all(r["passed"] for r in records)

@@ -120,7 +120,8 @@ globalThis.fetch = async (input, init) => {
     return new Response(JSON.stringify({error: {message, type: 'provider_error'}}),
       {status, headers: {'content-type': 'application/json'}});
   }
-  const compact = /context summarization assistant/i.test(payload.instructions || '');
+  const compact = payload.input.some(item => item.role === 'developer' &&
+    typeof item.content === 'string' && /context summarization assistant/i.test(item.content));
   const answer = compact && scenario.compaction_answer ? scenario.compaction_answer
     : scenario.first_textual_tool_call && count === 1
     ? '<｜DSML｜tool_calls>\\n<｜DSML｜invoke name="unknown_tool">'
@@ -416,6 +417,8 @@ def test_pi_login_uses_sdk_device_code_when_browser_callback_unavailable(tmp_pat
     else:
         monkeypatch.setenv("DISPLAY", ":99")
         listener = socket.socket()
+        # Rebind after a previous browser-login fixture leaves a callback in TIME_WAIT.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", 1455))
         listener.listen()
     shown = []
@@ -658,6 +661,7 @@ def test_required_search_stays_on_for_output_correction(tmp_path, monkeypatch):
                          first_answer="not-json", answer='{"answer":"Current result"}')
     definition = yaml.safe_load(app.read_text())
     definition["runtime_options"] = {"max_stop_attempts": 2}
+    definition["tools"] = [{"name": "read"}]
     definition["output_schema"] = {
         "type": "object", "properties": {"answer": {"type": "string"}},
         "required": ["answer"], "additionalProperties": False,
@@ -673,6 +677,9 @@ def test_required_search_stays_on_for_output_correction(tmp_path, monkeypatch):
     requests = [json.loads(line)["body"] for line in wire.read_text().splitlines()]
     assert len(requests) == 2
     assert all(request["tool_choice"] == {"type": "web_search"} for request in requests)
+    assert any(tool.get("name") == "read" for tool in requests[0]["tools"])
+    assert requests[1]["tools"] == [{"type": "web_search"}]
+    assert not any(item.get("type") == "additional_tools" for item in requests[1]["input"])
 
 
 def test_codex_structured_result_remains_json_with_search_evidence(tmp_path, monkeypatch):
@@ -695,8 +702,9 @@ def test_codex_structured_result_remains_json_with_search_evidence(tmp_path, mon
     assert request["text"]["format"]["type"] == "json_schema"
 
 
-def test_codex_preserves_optional_native_tool_fields_without_strict_schema(tmp_path, monkeypatch):
-    app, wire = _fixture(tmp_path, monkeypatch, search="auto")
+@pytest.mark.parametrize("provider", ["openai-codex", "openai"])
+def test_codex_preserves_optional_native_tool_fields_without_strict_schema(tmp_path, monkeypatch, provider):
+    app, wire = _fixture(tmp_path, monkeypatch, search="auto", provider=provider)
     definition = yaml.safe_load(app.read_text())
     definition["tools"] = [{"name": "read"}]
     app.write_text(yaml.safe_dump(definition))
@@ -785,8 +793,10 @@ def test_native_compaction_preserves_completed_response_above_configured_window(
         result = execute_app(app, file_logging=False)
     assert result.output == completed_review
     requests = [json.loads(line) for line in wire.read_text().splitlines()]
-    compact_requests = [item for item in requests if "context summarization assistant" in
-                        item["body"].get("instructions", "")]
+    compact_requests = [item for item in requests if any(
+        message.get("role") == "developer" and "context summarization assistant" in message["content"]
+        for message in item["body"]["input"]
+    )]
     assert len(requests) == 2
     assert len(compact_requests) == 1
     with inspect_run(result.run) as trace:

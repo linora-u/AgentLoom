@@ -6,6 +6,7 @@ import pytest
 import yaml
 from agentloom.app.runner import execute_app
 from agentloom.config.config import bind_config, load_project_config
+from agentloom.execution.observability import inspect_run
 from test_application import model_service, project
 
 
@@ -124,15 +125,20 @@ def test_provider_truncation_uses_output_validation_without_automatic_budget_inc
 
 
 @pytest.mark.parametrize("cap", [None, 16])
-def test_native_compaction_keeps_its_explicit_budget_separate_from_profile_cap(tmp_path, cap):
+@pytest.mark.parametrize("model_limit", [None, 128])
+def test_native_compaction_keeps_its_budget_separate_from_profile_cap(tmp_path, cap, model_limit):
     with model_service() as (url, requests):
         app = project(tmp_path, url)
         path = tmp_path / "config/model.yaml"
         config = yaml.safe_load(path.read_text())
-        config["model"]["test"].update(context_window=64, max_output_tokens=cap)
+        config["model"]["test"].update(context_window=8192, max_output_tokens=cap)
+        if model_limit is not None:
+            config["model"]["test"].update(max_model_output_tokens=model_limit,
+                                            model_output_capability_source="https://provider.example/verified-limit")
         path.write_text(yaml.safe_dump(config))
         config = yaml.safe_load(app.read_text())
-        config["runtime_options"]["compaction"] = {"enabled": True, "reserveTokens": 56, "keepRecentTokens": 1}
+        # Leave eight tokens before compaction, with room for the SDK's context margin.
+        config["runtime_options"]["compaction"] = {"enabled": True, "reserveTokens": 8184, "keepRecentTokens": 1}
         app.write_text(yaml.safe_dump(config))
         with bind_config(load_project_config(tmp_path)):
             result = execute_app(app, file_logging=False)
@@ -141,10 +147,19 @@ def test_native_compaction_keeps_its_explicit_budget_separate_from_profile_cap(t
         message["role"] == "system" and "context summarization assistant" in str(message["content"])
         for message in payload["messages"])]
     ordinary = [payload for _, payload, _ in requests if payload not in summaries]
-    assert summaries
-    # First-turn prefix summarization uses half of reserveTokens (SDK's
-    # explicit internal policy), rather than the profile's ordinary cap.
-    assert all(payload["max_tokens"] == 28 for payload in summaries)
+    assert summaries and ordinary
+    # Pi 1.11 uses the model's output limit for summaries, independent of reserveTokens.
+    for payload in summaries:
+        assert ("max_tokens" in payload) == (model_limit is not None)
+        assert payload.get("max_tokens") == model_limit
+    with inspect_run(result.run) as trace:
+        wire = [json.loads(trace.read_text(event["request_ref"])) for event in trace.events()
+                if event["kind"] == "model_request" and event["boundary"] == "openai_http_request"]
+    budgets = [item["output_budget"] for item in wire if item["body"] in summaries]
+    assert len(budgets) == len(summaries)
+    for budget in budgets:
+        assert budget["source"] == "native_internal_budget"
+        assert budget["wire_cap"] == budget["effective_cap"] == model_limit
     if cap is None:
         assert all("max_tokens" not in payload for payload in ordinary)
     else:
