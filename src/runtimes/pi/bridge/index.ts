@@ -178,6 +178,9 @@ async function createSession(p: Obj, event: (kind: string, payload: Obj) => void
     runtime.registerProvider(providerId, {
       models: runtime.getModels(providerId).map(model => model.id === modelId
         ? {...model, contextWindow: s.context_window,
+          // Keep declarations in payload.tools so onPayload can expose the
+          // public schemas and remove tools on final/correction turns.
+          compat: {...model.compat, supportsAdditionalTools: false},
           ...(s.max_model_output_tokens != null ? {maxTokens: s.max_model_output_tokens} : {})} : model),
     });
   }
@@ -203,7 +206,7 @@ async function createSession(p: Obj, event: (kind: string, payload: Obj) => void
       maxAgentDelayMs: s.max_retry_delay * 1000,
       provider: {maxRetries: s.num_retries, timeoutMs: s.timeout * 1000,
         maxRetryDelayMs: s.max_retry_delay * 1000}},
-    enableAnalytics: false, enableInstallTelemetry: false, packages: [],
+    enableAnalytics: false, packages: [],
     ...nativeSettings,
     compaction: {reserveTokens: s.input_token_reserve, ...nativeSettings.compaction},
   });

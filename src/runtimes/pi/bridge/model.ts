@@ -135,9 +135,11 @@ export function configureModel(session: AgentSession, settings: Obj, headers: Ob
         messages: permit.agent_context.length ? [...context.messages,
           {role: "user" as const, content: permit.agent_context.join("\n"), timestamp: Date.now()}] : context.messages};
       const events: unknown[] = [];
-      const nativeBudget = options?.maxTokens;
-      const effectiveCap = nativeBudget != null ? nativeBudget : settings.max_output_tokens;
-      const budgetSource = nativeBudget != null ? "native_internal_budget" : settings.output_cap_source || "omitted";
+      // Pi now resolves summary limits inside the provider, after streamFunction.
+      // An omitted maxTokens during compaction must stay under SDK control.
+      const nativeBudget = session.isCompacting || options?.maxTokens != null;
+      const effectiveCap = nativeBudget ? options?.maxTokens : settings.max_output_tokens;
+      const budgetSource = nativeBudget ? "native_internal_budget" : settings.output_cap_source || "omitted";
       const budget = {effective_cap: effectiveCap ?? null, wire_cap: effectiveCap ?? null,
         source: budgetSource, input_token_reserve: settings.input_token_reserve ?? null,
         input_reserve_source: settings.input_reserve_source ?? null};
@@ -183,12 +185,15 @@ export function configureModel(session: AgentSession, settings: Obj, headers: Ob
         },
         onPayload: async (payload, selectedModel) => {
           const outgoing = {...(await options?.onPayload?.(payload, selectedModel) ?? payload) as Obj};
-          // SDK defaults, context clamps, minimums and extra_body merge have
-          // already run. Reapply explicit intent at the last payload seam.
           const capField = model.api === "openai-completions"
             ? ("max_completion_tokens" in outgoing ? "max_completion_tokens" : "max_tokens") : "max_output_tokens";
-          for (const alias of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) delete outgoing[alias];
-          if (effectiveCap != null) outgoing[capField] = effectiveCap;
+          if (nativeBudget) {
+            budget.effective_cap = budget.wire_cap = outgoing[capField] ?? null;
+          } else {
+            // Reapply the profile's explicit cap or omission after SDK defaults and clamps.
+            for (const alias of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) delete outgoing[alias];
+            if (effectiveCap != null) outgoing[capField] = effectiveCap;
+          }
           if (traceEnabled) {
             await capture(permit.identity, attempt, "request", outgoing);
             requestCaptured = true;

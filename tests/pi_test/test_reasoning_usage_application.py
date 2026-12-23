@@ -208,8 +208,7 @@ def test_reasoning_reporting_boundaries_preserve_only_available_sdk_facts(tmp_pa
     elif case in {"reported-zero", "provider-not-reported"}:
         turns = [{"usage": provider_usage(0 if case == "reported-zero" else None)}]
         expected_reasoning, expected_input, expected_output, expected_total = 0, 100, 40, 140
-        # SDK1.0.0 Responses applies ||0, so provider omission is irreversibly
-        # normalized to the same numeric0; do not claim upstream certainty.
+        # Pi Responses reports zero for both missing and explicit zero counts.
         sdk_reasoning = [0]
     else:
         turns = [{"usage": provider_usage(17), "tool": case != "stop-provider-tail-error"},

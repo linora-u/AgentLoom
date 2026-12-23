@@ -1,6 +1,6 @@
 # Pi runtime (tickets 07, 09, 10)
 
-This adapter runs real `@earendil-works/pi-coding-agent` **1.0.0** AgentSessions.
+This adapter runs real `@earendil-works/pi-coding-agent` **1.11.0** AgentSessions.
 Python owns Application identity, receipts, Hook Run/Stop and resource cleanup;
 Pi owns its in-memory conversation and native provider protocol. No smol model,
 Tool, Todo, final_answer implementation or message format is required.
@@ -17,12 +17,12 @@ uv run --locked loom runtime install pi
 
 This downloads the published SDK using `npm ci --ignore-scripts`, then builds
 AgentLoom's bridge and verifies its imports. `package.json` fixes the SDK at
-**1.0.0**; `package-lock.json` fixes transitive versions and integrity hashes.
+**1.11.0**. `package-lock.json` fixes transitive versions and integrity hashes.
 uv manages Python dependencies; npm installs this Node package. No SDK source
 checkout, global Pi command, or manual npm build is needed.
 
-The SDK is installed in `bridge/node_modules/`; generated JavaScript is in
-`bridge/dist/`. Both remain local and ignored by Git. Only our adapter/bridge
+The SDK is installed in `<python-prefix>/share/pi/bridge/node_modules/`.
+Generated JavaScript lives in the adjacent `dist/` directory. Only our adapter/bridge
 source and dependency declarations are committed. The repository-root `pi/`
 reference checkout is not used by the production runtime or installer.
 
@@ -93,7 +93,7 @@ or protected Shell query mapping are rejected before execution.
 | Profile setting | Pi behavior |
 | --- | --- |
 | `adapter: openai_chat` / `openai_responses` | Native OpenAI Completions / Responses SDK transport |
-| `adapter: openai_chatgpt_responses` | Pi 1.0.0 OpenAI subscription OAuth over the public Responses API |
+| `adapter: openai_chatgpt_responses` | Pi OpenAI subscription OAuth over the public Responses API |
 | `adapter: openai_codex_responses` | Pi Codex OAuth through the ChatGPT subscription backend |
 | `model` | Preserve the model ID, removing the legacy `openai/` or `gemini/` routing prefix |
 | `base_url`, `api_key` | Selected endpoint and in-memory credentials; no user auth discovery |
@@ -114,7 +114,9 @@ or protected Shell query mapping are rejected before execution.
 Missing budget fields inherit in patches/overlays; explicit null clears a cap.
 Caps must be strict positive integers. Extra aliases, including nested
 `extra_body`, normalize only when they agree; conflicts fail before HTTP.
-Native internal summary budgets take priority over ordinary profile caps.
+Pi chooses the compaction summary limit from the model's output capability
+and available context. `compaction.reserveTokens` controls when to compact.
+The ordinary profile output cap applies only to conversational turns.
 Final HTTP traces include effective/wire cap, source and input reserve.
 Provider length truncation is retryable `output_validation` with raw reason,
 usage and budget evidence; retries do not silently raise the budget.
@@ -156,7 +158,7 @@ neither is added again to the total. Per-model normalized usage includes
 `reasoning_tokens` when the SDK's original usage has `reasoning`, including an
 explicit zero. The original `response_ref` remains the source for which SDK
 fields were present. Aggregate zero is not proof that an unreported count was
-zero. Pi SDK1.0.0's OpenAI parsers normalize a missing provider reasoning split
+zero. Pi's OpenAI parsers normalize a missing provider reasoning split
 to zero when provider usage exists, so that upstream distinction is unavailable
 at this boundary; AgentLoom does not infer it or reconstruct it from token totals.
 Public Pi runtime usage events are cumulative snapshots for the entire runtime
@@ -213,9 +215,13 @@ request proves the profile and wire path, while per-request Fast allocation
 requires separate usage evidence. A bounded, interleaved subscription latency
 probe in `docs/research/news_agent_pi_1_0_0_public_fast_20261003.md` found an
 aggregate speed gain with two slow `priority` request outliers; latency does
-not identify the server-side tier of an individual request. Pi's native
-function tools may have optional fields; the bridge sends non-strict schemas
-and still validates and authorizes tool arguments before execution.
+not identify the server-side tier of an individual request.
+
+For both subscription adapters, the bridge sets `supportsAdditionalTools: false`
+on the selected model. This keeps function declarations in the top-level `tools`
+array so the bridge can publish the configured schemas with optional fields
+and remove functions during final delivery and output correction. The bridge
+still validates and authorizes tool arguments before execution.
 
 Other protocols/settings fail explicitly. `system_prompt_boundary` is unsupported.
 Tool forcing/parallel tools are rejected. Provider error bodies are never exposed
@@ -247,7 +253,7 @@ in public errors because they may echo credentials or prompts.
   bounds terminal-delivery attempts (default 3), including structured-output
   corrections; persistent rejection fails the Application.
 - Sequential workflow tasks may continue the current in-memory session.
-  Persisted resume restores an SDK 1.0.0 session only for the same Application,
+  Persisted resume restores an SDK 1.11.0 session only for the same Application,
   task, selected definition, bridge/state version and workspace. A resumed
   attempt uses a new Run while preserving the original call identities.
   Older Pi checkpoints are rejected; start a new Task. `additional_args` is
@@ -264,7 +270,7 @@ in public errors because they may echo credentials or prompts.
 
 ```sh
 .venv/bin/python -m pytest tests/pi_test -q
-cd src/runtimes/pi/bridge && npm run typecheck
+cd .venv/share/pi/bridge && npm run typecheck
 ```
 
 The tests use real Application assembly, registry, SDK and HTTP requests. Only

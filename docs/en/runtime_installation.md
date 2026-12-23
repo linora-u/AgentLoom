@@ -103,9 +103,11 @@ Do not use an editable install to validate a release.
 The Python package includes AgentLoom's bridge TypeScript, JSON schema, npm
 manifest/lock and professional tool query files. It contains no upstream Pi SDK,
 `node_modules`, compiled bridge or local install marker. `loom runtime install pi`
-downloads the fixed SDK **1.0.0** with `npm ci`, builds the bridge under
+downloads the fixed SDK **1.11.0** with `npm ci`, builds the bridge under
 `<python-prefix>/share/pi/` and validates its assets.
 The environment must be writable during this explicit installation step.
+Finish tasks that need their existing Pi checkpoints before upgrading.
+Pi checkpoints require the exact SDK version that created them.
 
 Source, schema or npm lock changes invalidate the installation fingerprint.
 A missing or stale installation produces an actionable error before the SDK

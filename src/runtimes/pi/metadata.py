@@ -3,7 +3,7 @@ from collections.abc import Mapping
 
 from agentloom.execution.agent_runtime import RuntimeCapabilities, RuntimeModelSelection
 
-SDK_VERSION = "1.0.0"
+SDK_VERSION = "1.11.0"
 BRIDGE_VERSION = 1
 DEFAULT_MAX_STEPS = 80
 CAPABILITIES = RuntimeCapabilities(

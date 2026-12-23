@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from agentloom.runtimes.pi.install import install_pi
+from agentloom.runtimes.pi.metadata import SDK_VERSION
 from click.testing import CliRunner
 
 
@@ -61,7 +62,7 @@ const sourceText = sources.map(source => fs.readFileSync(source, 'utf8')).join('
 const mismatch = sourceText.includes('TEST_HANDSHAKE_SDK_MISMATCH');
 const missingNewline = sourceText.includes('TEST_HANDSHAKE_MISSING_NEWLINE');
 const oversized = sourceText.includes('TEST_HANDSHAKE_OVERSIZED');
-const sdkVersion = mismatch ? '0.0.0' : '1.0.0';
+const sdkVersion = mismatch ? '0.0.0' : require('@earendil-works/pi-coding-agent/package.json').version;
 fs.writeFileSync('dist/index.js', `import {createInterface} from 'node:readline';
 import {realpathSync} from 'node:fs';
 const input=createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -90,11 +91,12 @@ if os.environ.get('TEST_PI_ENV_LOG'):
 with Path(os.environ['TEST_NPM_CALLS']).open('a') as f:f.write(json.dumps(sys.argv[1:])+'\\n')
 if os.environ.get('TEST_NPM_FAIL'):
  print('PRIVATE-REGISTRY-CREDENTIAL');sys.exit(3)
+dependencies=json.loads((root/'package.json').read_text())['dependencies']
 sdk=root/'node_modules/@earendil-works/pi-coding-agent';sdk.mkdir(parents=True,exist_ok=True)
-(sdk/'package.json').write_text(json.dumps({{'version':'1.0.0','type':'module','main':'index.js'}}))
+(sdk/'package.json').write_text(json.dumps({{'version':dependencies['@earendil-works/pi-coding-agent'],'type':'module','main':'index.js'}}))
 (sdk/'index.js').write_text('export const fixture = true;')
 ai=root/'node_modules/@earendil-works/pi-ai';ai.mkdir(parents=True,exist_ok=True)
-(ai/'package.json').write_text(json.dumps({{'version':'1.0.0','type':'module','main':'index.js'}}))
+(ai/'package.json').write_text(json.dumps({{'version':dependencies['@earendil-works/pi-ai'],'type':'module','main':'index.js'}}))
 tsc=root/'node_modules/typescript/bin/tsc';tsc.parent.mkdir(parents=True,exist_ok=True)
 tsc.write_text({tsc_script!r})
 ''')
@@ -207,7 +209,7 @@ def assert_installed_entry_handshakes(entry: Path) -> None:
         )
     response = json.loads(result.stdout)
     assert response["payload"]["runtime_id"] == "pi"
-    assert response["payload"]["sdk_version"] == "1.0.0"
+    assert response["payload"]["sdk_version"] == SDK_VERSION
 
 
 @pytest.mark.parametrize("changed_file", ["index.ts", "tools.ts", "model.ts", "nested/helper.ts"])
