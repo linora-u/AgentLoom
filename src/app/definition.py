@@ -27,8 +27,10 @@ from agentloom.config.config import (
     build_effective_agent_config_snapshot,
     load_project_config,
 )
+from agentloom.config.config_validation import ApplicationWorkers
 from agentloom.config.llm_config import LLMConfig
 from agentloom.config.paths import configuration_root, resolve_config_path
+from agentloom.config.system_loader import load_config_mapping
 from agentloom.config.yaml_loader import load_unique_yaml
 from pydantic import ValidationError
 
@@ -546,9 +548,8 @@ def discover_application_definition_files(
 ) -> tuple[DiscoveredAgentDefinition, ...]:
     """Recursively find YAML definitions without following symlinks.
 
-    A definition below any ``worker_agents`` directory is a Worker. Every other
-    definition below ``workflows`` is a Supervisor, including definitions in
-    nested workflow groups.
+    Workers are identified by their Application route or a ``worker_agents``
+    directory. Other workflow groups contain Supervisor definitions.
     """
 
     configured_root = Path(workflows_dir).expanduser()
@@ -558,6 +559,8 @@ def discover_application_definition_files(
     if not root.is_dir():
         return ()
 
+    settings = load_config_mapping(root.parent / "config/system.yaml")
+    workers = ApplicationWorkers.model_validate(settings).execution_policy().workers
     definitions: list[DiscoveredAgentDefinition] = []
     for current, directory_names, file_names in os.walk(root, topdown=True, followlinks=False):
         current_path = Path(current)
@@ -575,8 +578,9 @@ def discover_application_definition_files(
             ):
                 continue
             relative = path.relative_to(root)
+            routed = path.relative_to(root.parent).as_posix() in workers
             role: Literal["supervisor", "worker"] = (
-                "worker" if "worker_agents" in relative.parts[:-1] else "supervisor"
+                "worker" if routed or "worker_agents" in relative.parts[:-1] else "supervisor"
             )
             definitions.append(DiscoveredAgentDefinition(path.resolve(), role))
     return tuple(definitions)
