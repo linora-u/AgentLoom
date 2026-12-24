@@ -387,3 +387,23 @@ def create(yaml_path: str, output: str | None) -> None:
     except Exception as exc:
         click.echo(f"\n Failed: {exc}", err=True)
         raise click.exceptions.Exit(1) from exc
+
+
+@click.group()
+def config() -> None:
+    """Inspect effective Agent configuration."""
+
+
+@config.command("show")
+@click.argument("yaml_path", type=click.Path(dir_okay=False))
+def show_config(yaml_path: str) -> None:
+    """Show the selected Agent, its capabilities and their sources without starting a Run."""
+    import yaml
+    from agentloom.app.definition import definition_error
+    from agentloom.app.presentation import configuration_summary
+    from agentloom.config.config import get_config
+
+    try:
+        click.echo(configuration_summary(get_config(), yaml_path))
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        raise click.ClickException(definition_error(exc)) from None

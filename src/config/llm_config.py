@@ -24,7 +24,7 @@ from agentloom.config.model_adapters import MODEL_ADAPTERS, AdapterKind
 from agentloom.config.output_budget import UNSET_BUDGET, input_plan, positive_budget, resolve_cap
 from agentloom.config.system_loader import load_config_mapping, public_catalog
 from agentloom.config.yaml_loader import load_unique_yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 _RESERVED_MODEL_KEYS = {"default_model_type", "common"}
 
@@ -168,6 +168,11 @@ class LLMConfig(BaseModel):
     # the entire "model" block gets split into its pieces
     default_model_type: str = ""
     models: dict[str, LlmModelTypeSettings] = Field(default_factory=dict)
+    _sources: dict[str, dict[str, Path]] = PrivateAttr(default_factory=dict)
+
+    def source_for(self, profile: str, key: str) -> Path | None:
+        """File provenance only. Never serialize local profile contents."""
+        return self._sources.get(profile, {}).get(key)
 
     @classmethod
     def from_directory(
@@ -181,10 +186,17 @@ class LLMConfig(BaseModel):
         if legacy.exists() or legacy.is_symlink():
             if "model" in document or "langfuse" in document:
                 raise ValueError(f"{directory}: conflicting model sources in system.yaml and model.yaml")
+            source = legacy
             raw = load_config_mapping(legacy, require_exists=True)
         else:
+            source = directory / "system.yaml"
             raw = public_catalog(document)
         catalog = cls.from_dict(raw) if base is None else base.overlay(raw)
+        for name, fields in raw.get("model", {}).items():
+            if name == "default_model_type":
+                catalog._sources[name] = {"default_model_type": source}
+            elif isinstance(fields, dict):
+                catalog._sources[name] = {key: source for key in fields}
         return catalog.patch_from_yaml(directory / "model.local.yaml")
 
     @classmethod
@@ -389,7 +401,10 @@ class LLMConfig(BaseModel):
                         merged.pop("input_token_reserve", None)
                         merged.pop("input_reserve_source", None)
             models[name] = self.from_dict({"model": {name: merged}}).models[name]
-        return self.model_copy(deep=True, update={**changes, "models": deepcopy(models)})
+        result = self.model_copy(deep=True, update={**changes, "models": deepcopy(models)})
+        for name, fields in patches.items():
+            result._sources.setdefault(name, {}).update({key: path for key in fields})
+        return result
 
     def validate_runtime(self, runtime_id: str, options: dict[str, Any]) -> None:
         """Only smol smart compression requires a separate summary profile."""

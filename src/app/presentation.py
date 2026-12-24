@@ -107,3 +107,98 @@ def configuration_projection(snapshot: EffectiveAgentConfigSnapshot, root: Path)
             }
         )
     return {"values": values, "sources": sources, "hook_plan": hook_plan}
+
+
+def configuration_summary(base, yaml_path: str) -> str:
+    """Render only public operational fields from the execution preflight."""
+    from agentloom.app.application import _system_settings
+    from agentloom.app.definition import (
+        inspect_application_definition,
+        load_prepared_agent_definition,
+        model_catalog,
+        selected_model_type,
+    )
+    from agentloom.config.config_validation import ApplicationWorkers
+    from agentloom.config.paths import configuration_root, resolve_config_path
+    from agentloom.execution.concurrency.policy import resolve_worker_execution
+    from agentloom.tools.selection import resolve_runtime_toolsets
+
+    root = base.agent_root
+    path = resolve_config_path(yaml_path, root)
+    if not path.is_relative_to(root) or path.suffix.lower() not in {".yaml", ".yml"}:
+        raise ValueError("Choose an Agent YAML inside the project")
+    app = configuration_root(path, root)
+    application, _ = _system_settings(base, app) if app != root else ({}, {})
+    identity = path.relative_to(app).as_posix()
+    roles = [name for name, role in application.get("agents", {}).items() if role["path"] == identity]
+    definition = load_prepared_agent_definition(path, project_root=root)
+    inspection = inspect_application_definition(
+        root, str(path), definition, base_config=base, application_config=application,
+        root_is_worker=bool(roles or "input_schema" in definition),
+    )
+    if inspection.errors:
+        raise ValueError("\n".join(inspection.errors))
+    snapshot = inspection.snapshots[path]
+    display = configuration_projection(snapshot, root)
+    settings, sources = display["values"], display["sources"]
+    workflow = display_path(path, root)
+    lines = []
+
+    def origin(key):
+        return sources.get(key, {}).get("source_path", "framework default")
+
+    def row(label, value, source):
+        lines.append(f"{label:<15} {value}  ← {source}")
+
+    catalog = snapshot.llm
+    profile = selected_model_type(definition, model_catalog(catalog))
+    model = catalog.for_type(profile)
+
+    def model_source(key, name=profile):
+        source = catalog.source_for(name, key)
+        return display_path(source, root) if source else "programmatic configuration"
+
+    row("Agent", definition["name"], workflow)
+    row("Runtime", definition["agent_runtime"], workflow)
+    row("Model", profile, workflow if definition.get("model_type") else
+        model_source("default_model_type", "default_model_type"))
+    row("Adapter", model.adapter, model_source("adapter"))
+    search = (model.extra_completion_params or {}).get("web_search")
+    if search is not None:
+        row("Web Search", search, model_source("web_search"))
+    policy = resolve_worker_execution(
+        identity, project=base.raw.get("worker_execution"),
+        application=ApplicationWorkers.model_validate(application).execution_policy(),
+    )
+    if roles:
+        row("Roles", ", ".join(roles), origin(f"agents.{roles[0]}.path"))
+    if roles or "input_schema" in definition or policy.source == "application_worker":
+        source = {
+            "framework_default": "framework default",
+            "project_system": "config/system.yaml",
+            "application_system": display_path(app / "config/system.yaml", root),
+            "application_worker": display_path(app / "config/system.yaml", root),
+        }[policy.source]
+        row("Concurrency", policy.concurrency, source)
+
+    enabled = settings.get("checkpoint", {}).get("enabled", True)
+    row("Checkpoint", "enabled" if enabled else "disabled", origin("checkpoint.enabled"))
+    trace = settings.get("runtime", {}).get("trace", {})
+    target = trace.get("target")
+    backend = "off" if trace.get("mode") == "off" else "local"
+    if target:
+        backend = f"{target['module']}.{target['function']}"
+    row("Trace", backend, origin("runtime.trace"))
+    lines.append("\nTools")
+    for name in resolve_runtime_toolsets(definition, snapshot.values):
+        row("  " + name, "", origin("toolsets" if "toolsets" in settings else "default_toolsets"))
+    for tool in settings.get("tools", ()):
+        binding = tool.get("factory", tool)
+        target = f"{binding['module']}.{binding['function']}" if "module" in binding else ""
+        row("  " + tool["name"], target, origin("tools"))
+    if display["hook_plan"]:
+        lines.append("\nHooks")
+        for hook in display["hook_plan"]:
+            target = f"{hook['module']}.{hook['function']}" if "module" in hook else "shell"
+            row("  " + hook["event"], f"{target} ({hook['id']})", hook["source_path"])
+    return "\n".join(lines)
