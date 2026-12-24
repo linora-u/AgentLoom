@@ -17,4 +17,5 @@ def live_config(workspace: Path, source: Path = Path(__file__).resolve().parents
             name: {"timeout": 60, "num_retries": 0, "max_tokens": 2048, "max_output_tokens": 2048}
             for name in limited_profiles
         }}, path=Path(__file__))
-    return UnifiedConfig(load_project_config(workspace).raw, workspace, catalog)
+    settings = load_project_config(workspace)
+    return UnifiedConfig(settings.raw, settings.agent_root, catalog)

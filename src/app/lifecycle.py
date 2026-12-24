@@ -230,6 +230,7 @@ class ApplicationRunLifecycle:
                 )
             stack.enter_context(bind_logger_backend(backend, context=runtime_context))
             yield SimpleNamespace(
+                run_id=runtime_context.run_id,
                 recorder=recorder,
                 logger_backend=backend,
                 log=get_logger(backend, __name__),
