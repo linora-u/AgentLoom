@@ -114,33 +114,44 @@ For Pi alone, use `./install --runtime pi`. See the
 [installation profiles](docs/en/runtime_installation.md) for Node.js proxy
 requirements and locked installation commands.
 
-Create the local model configuration:
+### Configure models and extensions
 
-```bash
-cp config/model.example.yaml config/model.yaml
-```
+Start with [config/system.yaml](config/system.yaml). Set the adapter, endpoint and
+model IDs for `powerful`, `fast` and the `summary` profile used by review. An
+Application can replace a named profile in its own `config/system.yaml`. Choose
+the profile with `model_type` in the Agent YAML.
 
-Edit the model profiles in the copied file. Keep the `summary` profile used
-by the default review settings. Here is an example of the two Agent profiles.
+Put credentials in the **Git-ignored** `config/model.local.yaml` for the same
+project or Application. A local file patches only the fields you supply.
 
 ```yaml
 model:
-  default_model_type: powerful
   powerful:
-    adapter: openai_chat
-    model: "openai/<model-id>"
     api_key: "<api-key>"
-    base_url: "https://<openai-compatible-endpoint>"  # optional for OpenAI
   fast:
-    adapter: openai_chat
-    model: "openai/<fast-model-id>"
     api_key: "<api-key>"
-    base_url: "https://<openai-compatible-endpoint>"
+  summary:
+    api_key: "<api-key>"
 ```
 
-`config/model.yaml` is ignored by Git and provides the project's model catalog.
-Applications can also define their own catalog in `config/model.yaml` under the
-Application directory. Select models in the Agent YAML with `model_type`.
+For a Pi subscription, use Pi login. When migrating an older `model.yaml`, move
+public settings into `system.yaml` and credentials into `model.local.yaml`.
+Remove the old file after checking the split. Two catalogs in one directory
+cause an error.
+
+| To change | Edit |
+| --- | --- |
+| Shared model profiles, Worker paths and concurrency, or where traces go | `config/system.yaml` in the project or Application. Named Worker routes belong to the Application. |
+| An Agent's task, runtime, model selection, tools or hooks | `workflows/*.yaml` |
+| A custom tool, completion check or trace recorder | Python functions in an importable package such as `extensions/`. Reference them with `module` and `function` in the relevant YAML. |
+
+Each Run uses one [trace backend](docs/en/config-overview.md#3-models-and-extensions).
+[Hooks](docs/en/hooks.md) can be specific to an Agent. Inspect the effective
+settings and their source files without starting a Run or calling a model.
+
+```bash
+loom config show applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+```
 
 ### Try both directions
 

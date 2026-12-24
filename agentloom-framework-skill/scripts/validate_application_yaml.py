@@ -5,7 +5,7 @@ Public CLI:
     .venv/bin/python agentloom-framework-skill/scripts/validate_application_yaml.py \
       --app-root applications/<app_name>
 
-Application ``config/model.yaml`` is resolved by the framework automatically.
+The framework resolves public profiles in system.yaml and any private overrides.
 
 This adapter owns directory discovery
 and the JSON envelope. Definition, Worker, model, configuration, and reference
@@ -41,9 +41,7 @@ def _discover_project_root(start: Path) -> Path | None:
                 continue
             if project.get("project", {}).get("name") == "AgentLoom":
                 return candidate
-    # The nearest AgentLoom config directory owns validation. If model.yaml is
-    # missing there, shared preflight should report that absence instead of
-    # accidentally borrowing a model catalog from a parent temp/workspace tree.
+    # Keep validation in the nearest project, even if it lacks a model profile.
     for candidate in candidates:
         config_dir = candidate / "config"
         if (config_dir / "model.yaml").is_file() or (config_dir / "system.yaml").is_file():
@@ -105,6 +103,7 @@ def main() -> int:
     roles = {item.path: item.role for item in discovered}
     config_files_checked = int((app_root / "config/system.yaml").is_file())
     config_files_checked += int((app_root / "config/model.yaml").is_file())
+    config_files_checked += int((app_root / "config/model.local.yaml").is_file())
     if not files:
         _emit(app_root, [_error(
             workflows_dir, "workflows 中没有 Agent YAML 定义", root=project_root,

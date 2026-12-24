@@ -100,32 +100,40 @@ loom runtime install pi
 只用 Pi 时可执行 `./install --runtime pi`。Node.js 代理模式的版本要求和锁定依赖的
 安装命令见[运行时安装指南](../en/runtime_installation.md)。
 
-创建本地模型配置：
+### 配置模型和扩展
 
-```bash
-cp config/model.example.yaml config/model.yaml
-```
+从 [config/system.yaml](../../config/system.yaml) 开始。设置 `powerful`、`fast` 和记忆审核使用的
+`summary` 的协议、端点和模型名。应用可以在自己的 `config/system.yaml` 中完整替换同名模型。
+每个 Agent 在 YAML 中用 `model_type` 选择模型。
 
-编辑复制后的模型配置，保留默认记忆审核使用的 `summary` 配置。
-下面节选了两个供 Agent 使用的模型配置。
+密钥写入同级的 `config/model.local.yaml`。Git 会忽略这个文件，其中只需填写要覆盖的字段。
 
 ```yaml
 model:
-  default_model_type: powerful
   powerful:
-    adapter: openai_chat
-    model: "openai/<model-id>"
     api_key: "<api-key>"
-    base_url: "https://<openai-compatible-endpoint>"  # OpenAI 可省略
   fast:
-    adapter: openai_chat
-    model: "openai/<fast-model-id>"
     api_key: "<api-key>"
-    base_url: "https://<openai-compatible-endpoint>"
+  summary:
+    api_key: "<api-key>"
 ```
 
-`config/model.yaml` 已被 Git 忽略，提供项目模型目录。Application 也可以在自身的
-`config/model.yaml` 中定义模型；Agent YAML 通过 `model_type` 选择模型。
+Pi 订阅模型使用 Pi 登录。升级旧项目时，把 `model.yaml` 的公开配置移入 `system.yaml`，
+密钥移入 `model.local.yaml`，核对后移走旧文件。同一级同时声明两份模型配置会直接报错。
+
+| 想改什么 | 去哪里改 |
+| --- | --- |
+| 公共模型、Trace 记录方式 | 项目或应用的 `config/system.yaml` |
+| Worker 路径和并发 | 应用 `config/system.yaml` 中的 `agents` |
+| 单个 Agent 的任务、运行时、模型选择、工具和 Hook | `workflows/*.yaml` |
+| 自定义工具、完成检查、Trace 记录器 | 在 `extensions/` 等可导入的 Python 包里写函数，直接在相应 YAML 中指定 `module` 和 `function` |
+
+一次运行共用一个 [Trace 记录器](config-overview.md)，[Hook](hooks.md) 可以按 Agent 配置。
+运行以下命令查看最终配置及来源。它不会启动任务或调用模型。
+
+```bash
+loom config show applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+```
 
 ### 试跑双向调用
 

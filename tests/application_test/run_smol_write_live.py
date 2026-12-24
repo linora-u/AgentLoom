@@ -1,14 +1,13 @@
 """Opt-in real smol Application controls for the shared write/Shell policies."""
 import argparse
 import json
-import os
 from pathlib import Path
-import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from uuid import uuid4
 import yaml
 from agentloom.app.runner import execute_app
-from agentloom.config.config import bind_config, load_project_config
+from agentloom.config.config import bind_config
+from tests.acceptance.live_config import live_config
 
 
 def main():
@@ -20,12 +19,7 @@ def main():
     root.mkdir(parents=True, mode=0o700, exist_ok=False)
     config = root / "config"
     config.mkdir(mode=0o700)
-    shutil.copyfile("config/model.yaml", config / "model.yaml")
-    os.chmod(config / "model.yaml", 0o600)
-    settings = yaml.safe_load((config / "model.yaml").read_text())
-    for profile in args.profiles.split(","):
-        settings["model"][profile].update(timeout=60, num_retries=0, max_tokens=2048, max_output_tokens=2048)
-    (config / "model.yaml").write_text(yaml.safe_dump(settings))
+    profiles = args.profiles.split(",")
     (config / "system.yaml").write_text(yaml.safe_dump({"runtime": {"root_dir": str(root / "runtime")}, "checkpoint": {"enabled": False}, "self_learning": {"enabled": False}, "default_toolsets": [], "skills": {"paths": []}, "logging": {"console_enabled": False, "file_enabled": False}}))
     cases = []
     for profile in args.profiles.split(","):
@@ -52,7 +46,7 @@ def main():
             workflow.parent.mkdir()
             workflow.write_text(yaml.safe_dump({"name": name, "description": "Real smol shared-policy control", "task": task, "agent_runtime": "smolagents", "model_type": profile, "max_steps": 5, "smart_summary": False, "todo": {"mode": "off"}, "toolsets": [], "tools": [{"name": name} for name in names], "shell_settings": {"allowed_commands": ["printf"], "sandbox": {"enabled": False}}, "tool_access_control": {"path_validation": [{"tools": ["grep_search"], "exclude_paths": [str(files / "secrets")]}]}}))
             cases.append((name, workflow, target, marker, scenario))
-    configuration = load_project_config(root)
+    configuration = live_config(root, limited_profiles=tuple(profiles))
     def run(case):
         name, workflow, target, marker, scenario = case
         row = {"application": name, "scenario": scenario, "status": "FAIL"}

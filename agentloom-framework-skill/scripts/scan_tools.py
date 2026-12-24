@@ -26,7 +26,7 @@ def scan_app_structure(app_path: str) -> str:
     返回结构化的文本摘要，包含：
     - Supervisor 配置摘要（name、description 前 80 字、tools 列表、worker_agents 列表、agent_runtime、model_type、max_steps）
     - 每个 Worker 的配置摘要（name、input_schema、output_schema、tools 列表、agent_runtime、model_type、max_steps）
-    - agent_tools/ 下的 Python 文件名、公开函数名与 docstring 摘要
+    - extensions/ 和 agent_tools/ 下的 Python 文件名、公开函数名与 docstring 摘要
     - 入口脚本路径（如有）
     - 动态能力发现（有效 tools 与 toolsets）
 
@@ -77,10 +77,12 @@ def scan_app_structure(app_path: str) -> str:
     else:
         sections.append("⚠️ 未找到 workflows/ 目录\n")
 
-    tools_dir = app_dir / "agent_tools"
-    if tools_dir.is_dir():
-        py_files = sorted(f for f in tools_dir.iterdir() if f.suffix == ".py")
-        sections.append(f"\n## 自定义 Tools ({len(py_files)} 个文件)\n")
+    for name in ("extensions", "agent_tools"):
+        tools_dir = app_dir / name
+        if not tools_dir.is_dir() or tools_dir.is_symlink():
+            continue
+        py_files = sorted(f for f in tools_dir.glob("*.py") if f.is_file() and not f.is_symlink())
+        sections.append(f"\n## {name}/ ({len(py_files)} 个文件)\n")
         for py_file in py_files:
             capabilities = _extract_python_tool_capabilities(py_file)
             if capabilities:
@@ -94,8 +96,6 @@ def scan_app_structure(app_path: str) -> str:
             else:
                 cap_text = "(无顶层函数)"
             sections.append(f"- **{py_file.name}**: {cap_text}")
-    else:
-        sections.append("\n## 自定义 Tools\n\n无 agent_tools/ 目录\n")
 
     entry_scripts = sorted(
         f
@@ -186,7 +186,7 @@ def _validate_root_precondition_for_relative_path(path_str: str) -> str | None:
         "要求：先进入 AgentLoom 根目录再执行检测/更新。\n"
         "根目录判定条件：存在 config/system.yaml、config/model.yaml 或 applications/。\n"
         f"当前工作目录: {Path.cwd()}\n"
-        "应用可以只使用自身的 config/model.yaml，项目模型文件不作为扫描前置条件。\n\n"
+        "应用可以在自己的 config/system.yaml 中定义所需模型。\n\n"
         "💡 请先执行：\n"
         "   cd /path/to/AgentLoom\n"
         "   pwd\n"

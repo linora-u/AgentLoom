@@ -367,10 +367,14 @@ def test_live_agent_definitions_use_the_current_runtime_contract() -> None:
                 assert isinstance(output_schema, dict), path
 
 
-def test_shipped_llm_example_declares_adapter_for_every_model_type() -> None:
+def test_shipped_system_declares_adapter_for_every_model_type() -> None:
     from agentloom.config.model_adapters import MODEL_ADAPTERS
 
-    config = LLMConfig.load_from_yaml(PROJECT_ROOT / "config/model.example.yaml")
+    from agentloom.config.system_loader import load_config_mapping, public_catalog
+
+    document = load_config_mapping(PROJECT_ROOT / "config/system.yaml")
+    assert document["trace"] == {"backend": "off"}
+    config = LLMConfig.from_dict(public_catalog(document))
 
     assert config.models
     assert all(settings.adapter in MODEL_ADAPTERS for settings in config.models.values())

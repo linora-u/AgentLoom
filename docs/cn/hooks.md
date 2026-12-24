@@ -4,7 +4,33 @@ AgentLoom Hook 是独立的运行时扩展。Skill 只提供提示词说明与�
 
 ## 配置
 
-只有全局 system、应用 system 或 Agent YAML 中显式出现的 `hooks:` 才会授权执行。配置既可引用可复用 Bundle，也可直接声明 Shell Hook：
+Hook 可以写在项目或应用的 `system.yaml`，也可以直接写在 Agent YAML。`id` 是这条检查的名字，供上层替换或关闭，无需再注册。
+
+### Python Hook
+
+```yaml
+hooks:
+  Stop:
+    - id: review-complete
+      module: my_app.extensions.review
+      function: check_review
+```
+
+```python
+# my_app/extensions/review.py
+from agentloom.execution.hooks import HookContext, HookResult
+
+def check_review(context: HookContext) -> HookResult:
+    if context.bindings["ledger"].snapshot()["finalized"]:
+        return HookResult()
+    return HookResult(decision="block", reason="Finish the review before stopping.")
+```
+
+本例中，宿主在调用 Worker 时使用 `agentloom.app.tool_factory` 提供的 `bind_tool_factory_bindings({"ledger": ledger})` 绑定当前账本。[工具](../en/tool_context.md) 和 Hook 访问同一个对象。绑定对象不会作为参数传给模型或 Shell。Python 函数在宿主进程内同步执行，使用可信、可导入的函数，返回 `HookResult` 或 `None`。只有 Shell 命令可以设置超时。
+
+### Shell Hook 和 Bundle
+
+使用 `command` 启动外部命令，用 Bundle 复用一组检查。
 
 ```yaml
 hooks:
@@ -33,12 +59,13 @@ hooks:
 
 Bundle 永不自动发现，也不能递归引用其他 Bundle。配置 key 必须等于 `HOOK.yaml.name`。相对 Bundle 路径从声明它的 AgentLoom/应用根目录解析；Bundle 命令以 Bundle 目录为 cwd，直接 Hook 以声明它的根目录为 cwd。
 
-启用条目只允许以下字段：
+### Hook 字段
 
 | 字段 | 必填 | 含义 |
 |---|---:|---|
 | `id` | 是 | 全局稳定 Hook 身份 |
-| `command` | 是 | 受信任 Shell 命令 |
+| `command` | 仅 Shell | 受信任的 Shell 命令 |
+| `module`、`function` | 仅 Python | 可导入的模块和函数名，与 `command`、`timeout` 互斥 |
 | `matcher` | 仅工具事件 | `*` 或完整匹配的正则表达式 |
 | `timeout` | 否 | 正秒数，默认 `20` |
 | `enabled` | 否 | 默认 `true`；`false` 表示 tombstone |

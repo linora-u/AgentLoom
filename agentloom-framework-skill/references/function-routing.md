@@ -15,25 +15,25 @@
 
 需求明确后，先读 [`reuse-first.md`](reuse-first.md)，把每项能力映射到现有接口。扫描顺序固定为：
 
-1. Agent YAML 与 `config/model.yaml`、`config/system.yaml` 能否声明。
+1. Agent YAML 与 `config/system.yaml`、`config/model.local.yaml` 能否声明。
 2. `Application.open()`、Worker `invoke/map`、`worker_agents` 能否编排。
 3. 普通 Tool、Tool factory、`ToolBinding`、Hook 或 Skill 能否承载。
 4. 只有前三项都不能表达需求时，才把它列为框架缺口。
 
-Application 需要一个专业保存 Tool，不等于需要自定义 Agent 类或 Tool Gateway；运行时 Tool Schema 会随输入变化时，使用 Tool factory。模型配置格式不同但语义可由 `model.yaml` 表达时，迁移到标准配置，不在 Application 中维护第二套加载器。
+Application 需要一个专业保存 Tool，不等于需要自定义 Agent 类或 Tool Gateway；运行时 Tool Schema 会随输入变化时，使用 Tool factory。模型配置格式不同但语义可由 `system.yaml` 表达时，迁移到标准配置，不在 Application 中维护第二套加载器。
 
 ## 路由表
 
 | 用户诉求 | 框架动作 | 落点 |
 |---|---|---|
 | “做一个新功能/新工具/新流程” | 新建 Application | `applications/<app_name>/` |
-| “在现有应用里加一步/加能力” | 扩展现有 Application | 现有 `workflows/`、`agent_tools/`、README |
+| “在现有应用里加一步/加能力” | 扩展现有 Application | 现有 `workflows/`、`extensions/`、README |
 | “这个阶段需要一个专家 Agent” | 新增 Worker | `workflows/worker_agents/<worker>.yaml` |
-| “要读文件/查数据/写产物/调用 API” | 新增普通 Python Tool | `agent_tools/<module>.py` |
-| “批量处理很多项，每项要 Agent 判断” | Python 包装 Agent Tool | `agent_tools/` 调 `YamlAgentFactory.create_agent_as_tool()` |
+| “要读文件/查数据/写产物/调用 API” | 新增普通 Python Tool | `extensions/<module>.py` |
+| “批量处理很多项，每项要 Agent 判断” | Python 包装 Agent Tool | `extensions/` 调 `YamlAgentFactory.create_agent_as_tool()` |
 | “这个规则只服务当前应用/验证场景” | 应用私有 Skill | `applications/<app_name>/skills/<skill_name>/SKILL.md` |
 | “这个规则以后很多应用都要用” | 全局 Skill | 确实通用再放全局 runtime skill |
-| “要在工具调用/任务生命周期前后做统一处理” | 新增或扩展独立 Hook Bundle | 优先应用私有 `hooks/` Bundle，并在顶层 `hooks.bundles` 显式启用；确实通用再放根目录 `hooks/` |
+| “要在工具调用/任务生命周期前后做统一处理” | 声明 Hook | Agent YAML 的 `hooks` 直接配置 Python 函数或 Shell 命令，共享检查可用 Bundle |
 | “要改框架能力/运行时/工具加载机制” | 框架源码修改 | `src/`、`config/`、`docs/`，先定位真实调用链 |
 | “只要说明怎么用/补文档” | README/docs 修改 | 不创建 Agent |
 | “现有应用跑不通/架构不合理” | 验证评审 | 先扫描，再修根因 |

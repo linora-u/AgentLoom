@@ -9,7 +9,7 @@ import os
 import re
 import threading
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
@@ -73,10 +73,16 @@ class TraceRecorder:
         self._presenter: Any | None = None
         self._export: AsyncTraceExport | None = None
         if exporter is not None:
-            try:
-                self._export = AsyncTraceExport(exporter, self.storage)
-            except Exception as exc:
-                record_export_diagnostic(self.storage, "start_failed", None, str(exc))
+            self.attach_exporter(exporter)
+
+    def attach_exporter(self, exporter: TraceExporter) -> None:
+        """Optionally deliver copies after the recorder commits each event."""
+        if self._export is not None:
+            raise ValueError("A Trace exporter is already attached to this Run")
+        try:
+            self._export = AsyncTraceExport(exporter, self.storage)
+        except Exception as exc:
+            record_export_diagnostic(self.storage, "start_failed", None, str(exc))
 
     def attach_presenter(self, presenter: Any) -> None:
         """Attach the run's human-readable projection after its logger exists."""
@@ -548,11 +554,19 @@ class TraceRecorder:
 @contextmanager
 def bind_trace_recorder(
     context: RuntimeContext | None, *, exporter: TraceExporter | None = None,
+    factory: Callable[[RuntimeContext], TraceRecorder] = TraceRecorder,
 ) -> Iterator[TraceRecorder | None]:
-    """Bind this Run's recorder, explicitly masking an outer recorder when off."""
-    recorder = TraceRecorder(context, exporter=exporter) if context is not None else None
+    """Own a single recorder per Run, explicitly masking an outer recorder when off."""
+    recorder = factory(context) if context is not None else None
+    if context is not None and not isinstance(recorder, TraceRecorder):
+        raise TypeError("Trace backend factory must return a TraceRecorder for the current Run")
     token = _CURRENT_RECORDER.set(recorder)
     try:
+        if recorder is not None:
+            if recorder.context is not context:
+                raise ValueError("Trace backend belongs to another Run")
+            if exporter is not None:
+                recorder.attach_exporter(exporter)
         yield recorder
     finally:
         _CURRENT_RECORDER.reset(token)

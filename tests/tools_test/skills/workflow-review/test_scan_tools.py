@@ -56,6 +56,26 @@ def test_scan_reports_yaml_supervisor_worker_and_schema(application):
     assert "worker_agents/worker.yaml" in summary
 
 
+def test_scan_recognizes_routed_workers_and_lists_extensions_without_importing_them(application):
+    supervisor, worker = application
+    app = supervisor.parents[1]
+    (app / "config").mkdir()
+    (app / "config/system.yaml").write_text(
+        "agents:\n  review: {path: workflows/review.yaml, concurrency: 2}\n"
+    )
+    (app / "workflows/review.yaml").write_text(worker.read_text())
+    for directory, function in (("extensions", "check_review"), ("agent_tools", "save_review")):
+        (app / directory).mkdir()
+        (app / directory / "review.py").write_text(
+            f"raise AssertionError('no imports')\ndef {function}(context): pass\n"
+        )
+    summary = scan_app_structure(str(app))
+    assert "review.yaml (Worker)" in summary
+    assert "supervisor.yaml (Supervisor)" in summary
+    assert "check_review" in summary
+    assert "save_review" in summary
+
+
 def test_extract_prompts_preserves_task_order_and_system_role(application):
     supervisor, _ = application
     result = extract_agent_prompts(str(supervisor))

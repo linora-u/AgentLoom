@@ -61,6 +61,11 @@ def bind_tool_factory_context(input_data: Mapping | None, *, agent_name: str):
         _CURRENT.reset(token)
 
 
+def current_extension_bindings() -> Mapping[str, Any]:
+    """Host-only dependencies shared by tool factories and configured Python Hooks."""
+    return _BINDINGS.get()
+
+
 def current_tool_factory_context() -> ToolFactoryContext:
     context = get_current_tool_factory_context()
     if context is None:

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import click
-from agentloom.app.cli import create, run
+from agentloom.app.cli import config, create, run
 from agentloom.app.composition import build_schedule_mutations
 from agentloom.execution.cli import (
     clean_runtime_command,
@@ -33,6 +33,7 @@ _MAIN_EPILOG = """\
 \b
 Examples:
   loom run applications/<app>/workflows/<agent>.yaml
+  loom config show applications/<app>/workflows/<agent>.yaml
   loom create applications/<app>/workflows/<agent>.yaml
   loom create applications/<app>/workflows/<agent>.yaml -o my_app.py
   loom schedules add applications/<app>/workflows/<agent>.yaml --every 1h
@@ -70,6 +71,7 @@ def main(context: click.Context) -> None:
 for command in (
     run,
     create,
+    config,
     schedules,
     runtime,
     durable,

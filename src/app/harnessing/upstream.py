@@ -94,7 +94,8 @@ def resource_tree(controller):
     root, app = bundle.project_root, bundle.application_root
     role_paths = {(app / reference).resolve() for _, reference in controller.policy.roles.overrides()}
     selected = set()
-    for folder in (app / "workflows", app / "prompts", app / "prompt", app / "agent", app / "skills", root / "skills"):
+    for folder in (app / "workflows", app / "config/prompts", app / "prompts", app / "prompt",
+                   app / "agent", app / "skills", root / "skills"):
         if folder.is_dir():
             selected.update(path for path in folder.rglob("*") if path.is_file() and path.resolve() not in role_paths)
     for name in bundle.manifest.get("editable_resources", {}):
@@ -138,7 +139,8 @@ def _surface(controller, resources):
         plugin_dir=None, hooks_file=None, application=True,
         resource_paths=tuple(resources),
         editable_globs=(f"{app}/workflows/**/*.yaml", f"{app}/workflows/*.yaml",
-                        f"{app}/skills/**", "skills/**", f"{app}/prompts/**", f"{app}/prompt/**"),
+                        f"{app}/skills/**", "skills/**", f"{app}/config/prompts/**",
+                        f"{app}/prompts/**", f"{app}/prompt/**"),
         surface_md=("The editable unit is the complete AgentLoom Application. Files retain their project-relative paths. "
                     "Change only the configured components: " + ", ".join(controller.policy.editable) + ". "
                     "YAML fixed fields (task, acceptance, runtime, models, hooks) are frozen. Agent definitions and delegation "

@@ -9,9 +9,7 @@
 
 `config/system.yaml` is the AgentLoom framework's **core global configuration file**, controlling system metadata, context compression strategy, top-level prompts, global Skills, logging, tool system, tool access control, and more.
 
-> ⚠️ **Isolation between system.yaml and model.yaml**: All LLM-related configuration (`model`, `llm`, `langfuse`) **must and can only** be placed in `config/model.yaml`. If these keys are written in `system.yaml`, the framework will automatically filter them during loading and output a warning log. See [LLM Configuration Reference](llm_config.md) for details.
-
-System configuration loads `config/system.yaml` → `applications/<app>/config/system.yaml` (optional) → Agent whitelisted overrides. Model configuration independently loads project and Application `config/model.yaml`; Application profiles replace whole project profiles by name. Application-level `system.yaml` discovery is based on the Agent YAML configuration file path: the framework searches upward from the file's directory for a `workflows/` directory, whose parent directory is the application root (app_root). If `app_root/config/system.yaml` exists, it is automatically overlaid; if not, it is skipped. Nested applications (e.g., `my_app/sub_module`) will hit the nearest `workflows/` directory, providing natural isolation.
+The project and the Agent's Application both use `config/system.yaml`. The nearest parent `workflows/` directory identifies the Application root. Agent YAML can override selected fields. For models, each Application profile replaces the whole project profile with that name. Keep credentials and private headers in `config/model.local.yaml`. See [model settings](llm_config.md).
 
 ---
 
@@ -43,6 +41,18 @@ See [configuration path migration](config_paths.md) when upgrading existing conf
 ---
 
 ## worker_execution — Finite Worker Capacity
+
+For a named Worker, put its Application-relative YAML path and concurrency in Application `config/system.yaml`.
+
+```yaml
+# Application config/system.yaml
+agents:
+  review:
+    path: workflows/worker_agents/pi_reader.yaml
+    concurrency: 3
+```
+
+Each role requires both fields. Concurrency must be a positive integer. Roles sharing a path must agree on capacity. Use either `agents` or `worker_execution.workers` in an Application. The default for paths without a specific limit remains `worker_execution.defaults.concurrency`.
 
 Set project `worker_execution.defaults.concurrency` to a strict positive integer
 (default **1**). Application `config/system.yaml` can replace the default and add
@@ -355,7 +365,7 @@ shell_settings:
 
 `runtime` defines the single framework-owned storage root and bounded retention. `logging` controls the console and the run-scoped file backend. Logger state is bound to the current run; it is not shared as a process-global output path.
 
-Application-level `config/system.yaml` may override `logging` and `runtime.trace`. Runtime storage and retention settings remain project-only; an application cannot move task discovery to another runtime root. Agent YAML rejects both sections.
+Application-level `config/system.yaml` may override `logging` and `trace`. Runtime storage and retention settings remain project-only; an application cannot move task discovery to another runtime root. Agent YAML rejects both sections.
 
 An isolated subprocess or validation harness may set `AGENTLOOM_RUNTIME_ROOT`. It overrides the complete canonical runtime home—runs, checkpoints, sessions, learning, and `self_learning.db` move together; there is no self-learning-only root override.
 
@@ -364,7 +374,7 @@ An isolated subprocess or validation harness may set `AGENTLOOM_RUNTIME_ROOT`. I
 | Parameter | Type | Default | Required | Description |
 |------|------|--------|------|------|
 | `runtime.root_dir` | `str` | `".agentloom"` | ❌ No | Only root for framework runtime state. Relative paths resolve from the project root; absolute paths are accepted |
-| `runtime.trace.mode` | `"full"` \| `"off"` | `"full"` | ❌ No | `full` persists complete Trace evidence; `off` disables Trace recording and automatic ContextRef storage |
+| `trace.backend` | `local` / `"off"` | `local` | No | Select local tracing or turn it off. The supplied project sets `"off"`. |
 | `runtime.successful_run_retention_days` | `int` | `7` | ❌ No | Retention for completed run directories |
 | `runtime.failed_run_retention_days` | `int` | `30` | ❌ No | Retention for failed/interrupted run directories |
 | `runtime.artifact_retention_days` | `int` | `3` | ❌ No | Retention for raw `artifacts/` inside a retained run |
@@ -403,7 +413,9 @@ Automatic cleanup runs at most once per configured interval. `loom clean-runtime
 
 Persistent Agent recall uses `.agentloom/workspaces/agents/<application_id>/<agent_path>/`. Current-task Todo state uses `todos.json` inside the canonical checkpoint. Durable schedules and scheduler service state use `.agentloom/schedules/`. Every framework-owned runtime consumer follows the same `runtime.root_dir`; Application-owned output directories remain separate.
 
-`runtime.trace.mode: off` disables model request/response and Tool payload
+For a [custom recorder](config-overview.md#3-models-and-extensions), specify `trace.module` and `trace.function` instead of `trace.backend`. The older `runtime.trace.mode` accepts `full` or `"off"`. Use one form per file.
+
+`trace.backend: "off"` disables model request/response and Tool payload
 tracing, including temporary Trace files and automatic ContextRef stores.
 Tools own saved content and pagination independently of this setting; see
 [Tool execution Context](tool_context.md). Runtime audit files retain identity,

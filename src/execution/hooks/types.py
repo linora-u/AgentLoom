@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -57,6 +57,7 @@ class HookContext:
     project_root: str | None = None
     agent_task_workspace: str | None = None
     agent_insights_path: str | None = None
+    bindings: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass
@@ -99,9 +100,14 @@ class HookHandler:
 
     event: HookEvent
     pattern: str
-    callback: HookCallable
+    callback: HookCallable | None
     source: str = "internal"
     hook_id: str | None = None
     source_path: str | None = None
     cwd: str | None = None
     shell_spec: Any | None = field(default=None, repr=False, compare=False)
+    python_spec: Any | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def spec(self):
+        return self.shell_spec or self.python_spec

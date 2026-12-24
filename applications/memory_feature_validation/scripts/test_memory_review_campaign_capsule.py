@@ -434,9 +434,12 @@ def test_provision_installs_dependencies_without_the_project_and_writes_launcher
     monkeypatch,
 ) -> None:
     repo = tmp_path / "repo"
-    model_config = repo / "config" / "model.yaml"
+    model_config = repo / "config" / "system.yaml"
     model_config.parent.mkdir(parents=True)
-    model_config.write_text("summary: {}\n", encoding="utf-8")
+    model_config.write_text("model: {summary: {model: mock, adapter: openai_chat}}\n", encoding="utf-8")
+    model_config.with_name("model.local.yaml").write_text(
+        "model: {summary: {api_key: private-credential}}\n", encoding="utf-8"
+    )
     uv = tmp_path / "trusted" / "uv"
     uv.parent.mkdir()
     uv.write_text("trusted uv\n", encoding="utf-8")
@@ -537,6 +540,8 @@ def test_provision_installs_dependencies_without_the_project_and_writes_launcher
         repo,
         expected_commit=expected_commit,
     ) as capsule:
+        assert b"private-credential" in capsule.model_config_bytes
+        assert not (capsule.root / "config" / "model.local.yaml").exists()
         sync_commands = [command for command in commands if "sync" in command]
         assert sync_commands == [
             [

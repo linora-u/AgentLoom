@@ -38,6 +38,11 @@ class LayeredConfigBuilder:
 
     def apply_overlay(self, overlay: OverlaySpec) -> "LayeredConfigBuilder":
         overlay_data = dict(overlay.data)
+        # A Run has one recording destination. Replacing a custom backend with
+        # local/off must remove its factory even when other runtime fields inherit.
+        runtime = overlay_data.get("runtime")
+        if isinstance(runtime, Mapping) and "trace" in runtime and isinstance(self._current.get("runtime"), dict):
+            self._current["runtime"].pop("trace", None)
         self._deep_merge(self._current, overlay_data)
         if self._validate_hook is not None:
             self._validate_hook(deepcopy(self._current), overlay)

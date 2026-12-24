@@ -8,6 +8,7 @@ No configured module or callable is imported while checking this boundary.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -52,6 +53,14 @@ def _tools(source: str, document: Mapping):
         yield tool
 
 
+def _extensions(document: Mapping):
+    """A new Worker may reuse a trusted Hook plan but cannot introduce executable code."""
+    for key in ("hooks", "trace"):
+        if key in document:
+            encoded = json.dumps(document[key], sort_keys=True, separators=(",", ":")).encode()
+            yield key, hashlib.sha256(encoded).hexdigest()
+
+
 def capture_tool_capabilities(project: Path) -> dict:
     """Capture the trusted registry and exact base custom import references."""
     from agentloom.tools.catalog import list_tool_specs, list_toolsets
@@ -60,15 +69,15 @@ def capture_tool_capabilities(project: Path) -> dict:
         {"name": spec.name, "module": spec.implementation.module, "function": spec.implementation.attribute}
         for spec in sorted(list_tool_specs(), key=lambda spec: spec.name)
     ]
-    custom = {
-        (tool["module"], tool["function"])
-        for source, document in _documents(project)
-        for tool in _tools(source, document)
-        if "module" in tool
-    }
+    custom = set()
+    extensions = set()
+    for source, document in _documents(project):
+        custom.update((tool["module"], tool["function"]) for tool in _tools(source, document) if "module" in tool)
+        extensions.update(_extensions(document))
     closure = {
         "schema_version": 1,
         "builtin_tools": builtins,
+        "extensions": [{"field": field, "digest": digest} for field, digest in sorted(extensions)],
         "custom_bindings": [{"module": module, "function": function} for module, function in sorted(custom)],
         "toolsets": {name: list(tools) for name, tools in sorted(list_toolsets().items())},
     }
@@ -83,7 +92,11 @@ def validate_tool_capabilities(project: Path, closure: Mapping) -> None:
     names = {item["name"] for item in closure["builtin_tools"]}
     bindings = {(item["module"], item["function"]) for item in (*closure["builtin_tools"], *closure["custom_bindings"])}
     toolsets = closure["toolsets"]
+    extensions = {(entry["field"], entry["digest"]) for entry in closure.get("extensions", ())}
     for source, document in _documents(project):
+        for field, digest in _extensions(document):
+            if (field, digest) not in extensions:
+                raise ValueError(f"Candidate introduces unapproved {field} in {source}")
         for tool in _tools(source, document):
             if "module" in tool:
                 if (tool["module"], tool["function"]) not in bindings:

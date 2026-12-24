@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -44,8 +43,6 @@ def child(case: str, workspace: Path, profile: str):
                                      'started_at': datetime.now(UTC).isoformat()})
     config = workspace / 'config'
     config.mkdir(mode=0o700)
-    shutil.copyfile(ROOT / 'config/model.yaml', config / 'model.yaml')
-    (config / 'model.yaml').chmod(0o600)
     system = {'runtime': {'root_dir': str(workspace / 'runtime')}, 'checkpoint': {'enabled': False},
               'logging': {'console_enabled': False}, 'self_learning': {'enabled': False},
               'default_toolsets': []}
@@ -75,8 +72,9 @@ def child(case: str, workspace: Path, profile: str):
     (config / 'system.yaml').write_text(yaml.safe_dump(system))
     workflow.write_text(yaml.safe_dump(definition))
     from agentloom.app.runner import execute_app
-    from agentloom.config.config import bind_config, load_project_config
-    with bind_config(load_project_config(workspace)):
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
+    with bind_config(live_config(workspace)):
         result = execute_app(workflow, file_logging=True)
     records = tool_records(result.run.run_dir)
     dump(workspace / 'tool-records.json', records)

@@ -35,10 +35,10 @@ from agentloom.config.config import (
     get_config,
     load_project_config,
 )
-from agentloom.config.config_validation import validate_system_snapshot
+from agentloom.config.config_validation import ApplicationWorkers, validate_system_snapshot
 from agentloom.config.layered_builder import LayeredConfigBuilder
 from agentloom.config.paths import normalize_config_paths
-from agentloom.config.system_loader import filter_llm_only_top_level_keys, load_config_mapping
+from agentloom.config.system_loader import filter_llm_only_top_level_keys, load_config_mapping, public_catalog
 from agentloom.execution import generate_runtime_id, resolve_runtime_home
 from agentloom.execution.concurrency import (
     BatchEvent,
@@ -112,6 +112,7 @@ def _system_settings(base: UnifiedConfig, application_root: Path, captured: Mapp
     application = _reject_application_global_only_keys(
         filter_llm_only_top_level_keys(raw, source_name=str(path)), source_name=str(path)
     )
+    catalog = public_catalog(raw)
     harnessing = resolve_harnessing_policy(
         base.raw, application, project_source=str(base.agent_root / "config/system.yaml"), application_source=str(path)
     )
@@ -119,12 +120,12 @@ def _system_settings(base: UnifiedConfig, application_root: Path, captured: Mapp
         _, target = _worker_path(application_root, identity)
         inspection = inspect_application_definition(
             base.agent_root, str(target), load_prepared_agent_definition(target, project_root=base.agent_root),
-            base_config=base, application_config=application,
+            base_config=base, application_config={**application, **catalog},
         )
         if inspection.errors:
             raise ValueError("\n".join(inspection.errors))
     validate_worker_execution(base.raw.get("worker_execution"), scope="project")
-    settings = validate_worker_execution(application.get("worker_execution"), scope="application")
+    settings = ApplicationWorkers.model_validate(application).execution_policy()
     canonical = {}
     for identity, policy in settings.workers.items():
         key, target = _worker_path(application_root, identity)
@@ -137,11 +138,11 @@ def _system_settings(base: UnifiedConfig, application_root: Path, captured: Mapp
             load_prepared_agent_definition(target, project_root=base.agent_root),
             root_is_worker=True,
             base_config=base,
-            application_config=application,
+            application_config={**application, **catalog},
         )
         if inspection.errors:
             raise ValueError("\n".join(inspection.errors))
-    if "worker_execution" in application:
+    if "worker_execution" in application and "agents" not in application:
         application["worker_execution"] = settings.model_dump(exclude_unset=True)
         if "workers" in application["worker_execution"]:
             application["worker_execution"]["workers"] = canonical
@@ -150,7 +151,7 @@ def _system_settings(base: UnifiedConfig, application_root: Path, captured: Mapp
     )
     builder.apply_mapping("project system", normalize_config_paths(base.raw, base.agent_root))
     builder.apply_mapping(str(path), normalize_config_paths(application, application_root))
-    return application, builder.build()
+    return {**application, **catalog}, builder.build()
 
 
 class Application:
@@ -171,6 +172,7 @@ class Application:
         self.project_root = Path(project_config.agent_root).resolve()
         self.application_root = application_root
         self.application_config = deepcopy(dict(application_config))
+        self.worker_execution = ApplicationWorkers.model_validate(self.application_config).execution_policy()
         self._harnessing_policy = resolve_harnessing_policy(
             project_config.raw, self.application_config,
             project_source=str(self.project_root / "config/system.yaml"),
@@ -809,7 +811,7 @@ class BoundWorker:
         execution = resolve_worker_execution(
             self.identity,
             project=self.owner.project_config.raw.get("worker_execution"),
-            application=self.owner.application_config.get("worker_execution"),
+            application=self.owner.worker_execution,
             concurrency=concurrency,
         )
         return self.owner._map_callback(

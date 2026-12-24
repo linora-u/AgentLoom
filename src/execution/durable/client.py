@@ -242,7 +242,7 @@ class DurableApplication:
             identity, _ = _worker_path(owner.application_root, path)
             policy = resolve_worker_execution(identity,
                 project=owner.project_config.raw.get("worker_execution"),
-                application=owner.application_config.get("worker_execution"))
+                application=owner.worker_execution)
             name = "loom-queue-" + identity_digest([self.namespace, identity])[:40]
             queue = self.client.retrieve_queue(name)
             if queue is None:
@@ -322,7 +322,7 @@ class DurableWorker:
         owner = execution.application
         self.policy = resolve_worker_execution(worker.identity,
             project=owner.project_config.raw.get("worker_execution"),
-            application=owner.application_config.get("worker_execution"))
+            application=owner.worker_execution)
         self.queue_name = "loom-queue-" + identity_digest([execution.namespace, worker.identity])[:40]
         queue = execution.client.register_queue(self.queue_name, worker_concurrency=self.policy.concurrency,
             global_concurrency=self.policy.concurrency,

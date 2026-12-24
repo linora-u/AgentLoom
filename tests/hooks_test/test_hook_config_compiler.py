@@ -4,7 +4,6 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
-
 from agentloom.execution.hooks import (
     HookConfigLayer,
     HookEvent,
@@ -378,3 +377,55 @@ def test_fingerprint_is_stable_and_changes_with_effective_plan(tmp_path: Path) -
     compiler = HookPlanCompiler()
     assert compiler.compile([first]).fingerprint == compiler.compile([same]).fingerprint
     assert compiler.compile([first]).fingerprint != compiler.compile([changed]).fingerprint
+
+
+def test_python_hook_is_resolved_only_for_execution_and_respects_overrides(tmp_path, monkeypatch):
+    from agentloom.execution.hooks import HookRun
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    marker = tmp_path / "imported"
+    (tmp_path / "demo_stages.py").write_text(
+        "from pathlib import Path\n"
+        "from agentloom.execution.hooks import HookResult\n"
+        f"Path({str(marker)!r}).touch()\n"
+        "def check(ctx):\n"
+        "    return HookResult(decision='block', reason=ctx.bindings['result'])\n"
+        "def allow(ctx):\n"
+        "    return HookResult()\n"
+    )
+    base = _layer(tmp_path, "global", 0, {"Stop": [_direct("guard", "false")]})
+    spec = {"id": "guard", "module": "demo_stages", "function": "check"}
+    overlay = _layer(tmp_path, "agent", 2, {"Stop": [spec]})
+    plan = HookPlanCompiler().compile([base, overlay])
+    changed = _layer(tmp_path, "agent", 2, {"Stop": [{**spec, "function": "allow"}]})
+    assert plan.fingerprint != HookPlanCompiler().compile([base, changed]).fingerprint
+    assert len(plan.handlers) == 1 and not marker.exists()
+    for result in ("pending", "not checked"):
+        run = HookRun(plan, local_run_id="a", root_run_id="a", bindings={"result": result})
+        assert marker.exists()
+        decision = run.dispatch(HookEvent.STOP, "", {})
+        assert decision.should_block() and decision.reason == result
+    disabled = _layer(tmp_path, "agent", 3, {"Stop": [{"id": "guard", "enabled": False}]})
+    assert HookPlanCompiler().compile([overlay, disabled]).handlers == ()
+
+
+@pytest.mark.parametrize("fields", [
+    {"module": "demo"}, {"function": "check"}, {"module": "demo", "function": "bad()"},
+    {"module": "demo", "function": "check", "command": "true"},
+    {"module": "demo", "function": "check", "timeout": 12},
+])
+def test_python_hooks_require_one_unambiguous_callback(tmp_path, fields):
+    layer = _layer(tmp_path, "agent", 1, {"Stop": [{"id": "check", **fields}]})
+    with pytest.raises(ValueError):
+        HookPlanCompiler().compile([layer])
+
+
+def test_python_hook_bad_callable_fails_before_dispatch(tmp_path):
+    from agentloom.execution.hooks import HookRun
+
+    layer = _layer(tmp_path, "agent", 1, {"Stop": [
+        {"id": "check", "module": "sys", "function": "getrecursionlimit"}
+    ]})
+    plan = HookPlanCompiler().compile([layer])
+    with pytest.raises(TypeError, match="HookContext"):
+        HookRun(plan, local_run_id="a", root_run_id="a")

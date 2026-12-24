@@ -9,19 +9,19 @@ description: "当用户需要理解、开发、扩展或验证 AgentLoom 框架�
 
 ## 前置条件
 
-- 先进入 AgentLoom 根目录。运行时代码用 `pyproject.toml` 中 `[project].name == "AgentLoom"` 发现项目根。模型来自项目及 Agent 所属应用的 `config/model.yaml`；项目模型文件可省略，但有效模型目录必须包含实际所需类型。
+- 先进入 AgentLoom 根目录。运行时代码用 `pyproject.toml` 中 `[project].name == "AgentLoom"` 发现项目根。模型来自项目及 Agent 所属应用的 `config/system.yaml`；项目模型文件可省略，但有效模型目录必须包含实际所需类型。
 - 开发 Application 前先完成 [`references/reuse-first.md`](references/reuse-first.md) 的复用核对。先把需求映射到现有 YAML、Application、Worker、Tool、模型配置和运行生命周期接口；只有代码与测试能证明框架缺少所需能力时，才修改 `src/`。Application 不复制框架职责。
 - 新建 worktree 或干净 checkout 后检查实际使用的模型配置。含凭据的本地文件可能被 `.gitignore` 忽略；需要项目级模型时从同机可信工作区复制，或让用户提供配置，不要提交密钥或凭空生成凭据。
 - 当前本地环境可能没有 `uv`；验证优先用 `.venv/bin/python` 和 `.venv/bin/loom`。
 - 框架 Python 导入统一使用 `agentloom.*`；职责模块的物理源码直接位于 `src/app/`、`src/execution/`、`src/runtimes/`、`src/integrations/` 等目录，由安装配置映射为 `agentloom`。不要新增 `src.*` 导入或旧路径转发。
-- 写 Application 前先读真实仓库结构、项目和本应用的 `config/model.yaml`；`model_type` 必须来自框架合并后的模型目录，同名应用模型整条覆盖项目模型。
+- 写 Application 前先读真实仓库结构、项目和本应用的 `config/system.yaml`；`model_type` 必须来自框架合并后的模型目录，同名应用模型整条覆盖项目模型。
 - 如果用户目标不清晰，先问清“功能目标、输入、输出、验收标准”；不要为了显得完整而发明需求。
 
 ## 快速决策
 
 - 用户说“帮我实现一个功能 / 用框架做一个功能 / 创建一个应用 / 扩展框架能力”：先读 [`references/function-routing.md`](references/function-routing.md)，判断是新建 Application、扩展现有 Application、加 Worker、加 Tool、加私有 Skill、加 Hook，还是只改文档。
 - 需要新增入口脚本、自定义 Agent 类、Tool Gateway、运行时、模型配置加载、重试、日志、断点或并发代码：先读 [`references/reuse-first.md`](references/reuse-first.md)。如果现有接口能表达需求，直接调用接口，不再包一层同义实现。
-- 用户说“有哪些配置 / 这个配置能不能写 / skill 漏了配置 / system.yaml、model.yaml、Agent YAML 怎么配”：先读 [`references/configuration-surface.md`](references/configuration-surface.md)，再按需要读 `docs/en/*.md` 和对应代码交叉验证。
+- 用户说“有哪些配置 / 这个配置能不能写 / skill 漏了配置 / system.yaml、model.local.yaml、Agent YAML 怎么配”：先读 [`references/configuration-surface.md`](references/configuration-surface.md)，再按需要读 `docs/en/*.md` 和对应代码交叉验证。
 - 配置最大执行步数、停止条件或 PI compact 时：读 [`references/configuration-surface.md`](references/configuration-surface.md) 的运行预算说明；修改其执行机制时再读 [`references/validation-and-review.md`](references/validation-and-review.md) 的 PI 步数验证。执行预算由框架读取 YAML，Tool 提供业务校验和保存。
 - 需要生成或修改 `applications/<app_name>/`：读 [`references/application-generation.md`](references/application-generation.md)。
 - 需要写 Agent YAML / Worker YAML / `input_schema` / `output_schema` / `worker_agents`：读 [`references/yaml-contract.md`](references/yaml-contract.md)。
@@ -34,7 +34,7 @@ description: "当用户需要理解、开发、扩展或验证 AgentLoom 框架�
 - 修改 ContextEngine/压缩、checkpoint、resume、run-scoped 日志/维测、并发 Worker、文件回滚、`loom list-tasks`、`loom clean-tasks` 或 `loom clean-runtime` 这类框架运行时能力：读 [`references/validation-and-review.md`](references/validation-and-review.md) 的“框架运行时功能验证”，并用真实 Application 跑功能路径。
 - 需要写 README 或验证记录：读 [`references/readme-template.md`](references/readme-template.md)。
 - 需要看一个按本 Skill 创建的简单多 Agent 示例：参考 `applications/feature_planner_demo/README.md`。
-- 只有当规则必须长期注入领域协议时才创建 Skill；确定性事件行为应创建独立 Hook Bundle，不要用 Skill 承载 Hook。
+- 只有当规则必须长期注入领域协议时才创建 Skill；确定性事件行为在 Agent YAML 直接配置 Python 或 Shell Hook，需要复用时可引用 Bundle，不要用 Skill 承载 Hook。
 
 ## 模块地图
 
@@ -52,11 +52,11 @@ description: "当用户需要理解、开发、扩展或验证 AgentLoom 框架�
 
 1. 先判断任务类型。目标清晰但路径绕远时，直接建议更短路径。
 2. 先做确定性扫描，再设计 Agent。按 `reuse-first.md` 输出一份简短的需求—接口映射；映射未完成前不创建 Application Runtime、Agent 子类或 Gateway。
-3. 优先声明和调用：Agent 用 YAML，模型用 `config/model.yaml`，系统行为用 `config/system.yaml`，执行用 `Application.open()`、`worker.invoke()` 或 `worker.map()`，普通 Tool 用 `module/function`，运行时 Schema 用 Tool factory。入口只编排业务输入与结果。
-4. 能用 Python 确定性完成的业务逻辑放进 `agent_tools/*.py`；需要推理、判断、写作的放进 Agent workflow。模型调用、Agent 创建、执行与修正预算、错误投影和运行收尾由 AgentLoom 管理。
+3. 优先声明和调用：Agent 用 YAML，模型和系统行为用 `config/system.yaml`，私密值用 `config/model.local.yaml`，执行用 `Application.open()`、`worker.invoke()` 或 `worker.map()`，普通 Tool 用 `module/function`，运行时 Schema 用 Tool factory。入口只编排业务输入与结果。
+4. 能用 Python 确定性完成的业务逻辑放进 `extensions/*.py`；需要推理、判断、写作的放进 Agent workflow。模型调用、Agent 创建、执行与修正预算、错误投影和运行收尾由 AgentLoom 管理。
 5. 单职责用单 Agent；多个可独立验收阶段才用 Supervisor + N Worker。
 6. Application 内容必须落到 `applications/<app_name>/`；框架级 Skill/Hook 扩展按真实加载路径落盘；README 必须同步写验证记录。
-7. 写配置前先确认配置归属：LLM 参数只进项目或所属应用的 `config/model.yaml`；应用行为优先用 `applications/<app>/config/system.yaml` 或 Agent YAML 白名单字段；Skill 不得声明 Hook，Hook 只通过顶层 `hooks:` 或显式 `HOOK.yaml` Bundle 接入。
+7. 写配置前先确认配置归属：公开模型参数写项目或所属应用的 `config/system.yaml`，密钥和私有请求头写同级 `config/model.local.yaml`；应用行为优先用 `applications/<app>/config/system.yaml` 或 Agent YAML 白名单字段；Skill 不得声明 Hook，Hook 只通过顶层 `hooks:` 或显式 `HOOK.yaml` Bundle 接入。
 8. 新增或改变任何可配置字段时，必须同步更新 `references/configuration-surface.md` 和相关 YAML 契约；优先精简配置，只暴露用户确实需要调的字段，不为了“完整”增加开关。
 9. 框架功能不要新增兼容桥、旧字段回退或第二套路径；如果契约需要变化，直接改主路径、配置白名单、文档和验证。
 10. 设计或修改框架功能时必须先写验证矩阵：单测证明局部规则，真实 Application 证明完整运行链路；涉及上下文压缩时必须验证压缩后能按 `ContextRef` retrieve 原文，涉及 resume 时必须验证恢复后旧 ref 仍可 retrieve。
@@ -86,8 +86,9 @@ Application 定义检查和 Run 准备共用 `agentloom.app.definition` 的完�
 # 根目录校验
 pwd
 test -f pyproject.toml
-# 需要项目模型时检查被忽略的本地配置；应用可仅使用自己的 config/model.yaml
-git check-ignore -v config/model.yaml || true
+# 查看实际模型、工具、Hook、Trace 和配置来源，不调用模型
+.venv/bin/loom config show applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+git check-ignore -v config/model.local.yaml
 
 # 共享定义与 Effective Config 预检（含 Worker 引用图）
 .venv/bin/python agentloom-framework-skill/scripts/validate_application_yaml.py \

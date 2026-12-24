@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
-from .config_validation import validate_system_snapshot, validate_worker_execution
+from .config_validation import ExtensionTarget, validate_system_snapshot, validate_worker_execution
 from .layered_builder import LayeredConfigBuilder
 from .yaml_loader import load_unique_yaml
 
 SYSTEM_CONFIG_NAME = "system.yaml"
 _LLM_ONLY_TOP_LEVEL_KEYS = {"model", "llm", "langfuse"}
-
-logger = logging.getLogger(__name__)
 
 
 def load_config_mapping(
@@ -38,6 +35,19 @@ def load_config_mapping(
     return loaded
 
 
+def public_catalog(document: dict[str, Any]) -> dict[str, Any]:
+    """Keep credentials in the private file or the runtime's credential store."""
+    model = document.get("model", {})
+    if isinstance(model, dict):
+        for profile in model.values():
+            if isinstance(profile, dict) and {"api_key", "extra_headers"} & profile.keys():
+                raise ValueError("Move api_key and extra_headers from system.yaml to model.local.yaml")
+    langfuse = document.get("langfuse", {})
+    if isinstance(langfuse, dict) and {"public_key", "private_key", "secret_key"} & langfuse.keys():
+        raise ValueError("Move Langfuse credentials from system.yaml to model.local.yaml")
+    return {key: document[key] for key in ("model", "langfuse") if key in document}
+
+
 def filter_llm_only_top_level_keys(
     config_map: dict[str, Any] | None,
     *,
@@ -45,19 +55,27 @@ def filter_llm_only_top_level_keys(
 ) -> dict[str, Any]:
     """Keep model credentials out of system configuration layers."""
 
-    if not config_map:
-        return {}
-    filtered: dict[str, Any] = {}
-    for key, value in config_map.items():
-        if key in _LLM_ONLY_TOP_LEVEL_KEYS:
-            logger.warning(
-                "Ignoring top-level key '%s' in %s; LLM settings must come from config/model.yaml only.",
-                key,
-                source_name,
-            )
-            continue
-        filtered[key] = value
-    return filtered
+    if config_map and "llm" in config_map:
+        raise ValueError(f"{source_name}: use model in system.yaml, not llm")
+    settings = {k: v for k, v in (config_map or {}).items() if k not in _LLM_ONLY_TOP_LEVEL_KEYS}
+    if "trace" in settings:
+        runtime = settings.get("runtime", {})
+        if not isinstance(runtime, dict) or "trace" in runtime:
+            raise ValueError(f"{source_name}: declare only one of trace and runtime.trace")
+        trace = settings.pop("trace")
+        if isinstance(trace, dict) and set(trace) == {"backend"}:
+            backend = "off" if trace["backend"] is False else trace["backend"]
+            if backend not in ("local", "off"):
+                raise ValueError(f"{source_name}: trace.backend must be local or off")
+            policy = {"mode": "full" if backend == "local" else "off"}
+        else:
+            try:
+                target = ExtensionTarget.model_validate(trace)
+            except ValueError as exc:
+                raise ValueError(f"{source_name}: trace requires backend or module + function") from exc
+            policy = {"mode": "full", "target": target.model_dump()}
+        settings["runtime"] = {**runtime, "trace": policy}
+    return settings
 
 
 def load_project_system_config(
@@ -69,10 +87,14 @@ def load_project_system_config(
 
     agent_root = Path(project_root).expanduser().resolve()
     system_path = agent_root / "config" / SYSTEM_CONFIG_NAME
-    system_yaml = filter_llm_only_top_level_keys(
-        load_config_mapping(system_path, require_exists=require_exists),
-        source_name="config/system.yaml",
-    )
+    return project_system_settings(load_config_mapping(system_path, require_exists=require_exists), system_path)
+
+
+def project_system_settings(document: dict[str, Any], system_path: Path) -> dict[str, Any]:
+    """Validate the public settings in the same document used for model selection."""
+    system_yaml = filter_llm_only_top_level_keys(document, source_name=str(system_path))
+    if "agents" in system_yaml:
+        raise ValueError("Define agents in the Application config/system.yaml")
     # Validate project scope before an Application can override these values.
     if "worker_execution" in system_yaml:
         validate_worker_execution(system_yaml["worker_execution"], scope="project")

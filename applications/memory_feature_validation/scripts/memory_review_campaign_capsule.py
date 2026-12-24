@@ -1284,6 +1284,16 @@ def _secure_cleanup(repo_root: Path, temporary_root: Path, capsule_root: Path) -
         raise RuntimeError("capsule cleanup did not remove its private temporary root")
 
 
+def campaign_model_bytes(repo_root: Path) -> bytes:
+    """Resolve credentials in the trusted parent, then send only the catalog via the pipe."""
+    from agentloom.config.llm_config import LLMConfig
+
+    catalog = LLMConfig.from_directory(repo_root / "config")
+    if "summary" not in catalog.models:
+        raise RuntimeError("summary model configuration is missing")
+    return json.dumps(catalog.to_legacy_dict()).encode("utf-8")
+
+
 @contextmanager
 def provision_capsule(
     repo_root: Path,
@@ -1296,10 +1306,7 @@ def provision_capsule(
     uv = _trusted_uv()
     if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
         raise RuntimeError("capsule requires one fixed commit")
-    model_config = repo_root / "config" / "model.yaml"
-    if not model_config.is_file():
-        raise RuntimeError("summary model configuration is missing")
-    model_config_bytes = model_config.read_bytes()
+    model_config_bytes = campaign_model_bytes(repo_root)
     customization_issues = _unsafe_git_customization_issues(repo_root)
     if customization_issues:
         raise RuntimeError("unsafe Git customization is active")
@@ -1493,7 +1500,7 @@ def build_capsule_descriptor(
         if loom.is_file()
         else ""
     )
-    model_config = repo_root / "config" / "model.yaml"
+    private_configs = [repo_root / "config" / name for name in ("model.yaml", "model.local.yaml")]
     expected_commit = str(source.get("commit") or "")
     checkout_exact, checkout_manifest_hash = _checkout_state(
         repo_root,
@@ -1586,7 +1593,7 @@ def build_capsule_descriptor(
         "capsule_files_unshared": _regular_files_unshared(repo_root),
         "git_metadata_write_guarded": git_metadata_write_guarded,
         "model_config_memory_only": bool(
-            not model_config.exists() and model_config_memory_only
+            not any(p.exists() or p.is_symlink() for p in private_configs) and model_config_memory_only
         ),
         "private_parent": bool(repo_root.parent.stat().st_mode & 0o077 == 0),
     }

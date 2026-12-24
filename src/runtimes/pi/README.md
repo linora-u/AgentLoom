@@ -32,7 +32,7 @@ success marker and can be retried with the same command. Install before starting
 Applications; Node/npm and network access are needed for the initial download.
 The equivalent Python entry point is `python -m agentloom.runtimes.pi.install`.
 
-Use the existing `config/model.yaml`, then select Pi in an Application YAML definition:
+Define profiles in `config/system.yaml`, keep API keys in `config/model.local.yaml`, and select Pi in the Agent YAML.
 
 ```yaml
 name: direct_answer
@@ -170,7 +170,7 @@ with ChatGPT** authorizes the public Responses API; **OpenAI Codex** authorizes
 the native Codex backend. AgentLoom passes Pi's `auth.json` path into its
 isolated process; Pi reads it and refreshes the selected credential. The
 default path is `~/.pi/agent/auth.json`, or `PI_CODING_AGENT_DIR/auth.json` when
-set in the parent environment. Do not put a token in `model.yaml`. For
+set in the parent environment. Keep subscription tokens in the Pi credential store. For
 `openai_codex_responses`, a missing login or failed token refresh starts Pi's
 subscription OAuth flow, opens the system browser, waits up to 15 minutes for
 the callback, and then continues the same Run. A headless session uses Pi's
@@ -277,7 +277,7 @@ The tests use real Application assembly, registry, SDK and HTTP requests. Only
 the remote model service is replaced by deterministic SSE fixtures. Process
 failure tests corrupt/terminate actual child processes at the OS boundary.
 
-`tests/pi_test/run_live_applications.py` is an opt-in live campaign. It copies a
-private `model.yaml` into isolated projects with mode 0600, runs 32 Applications
+`tests/pi_test/run_live_applications.py` is an opt-in live campaign. It loads the catalog
+and private overrides in memory, runs 32 Applications
 across eight named profiles, and records receipts/answers separately from secrets.
 Never commit campaign private configurations or execution logs.

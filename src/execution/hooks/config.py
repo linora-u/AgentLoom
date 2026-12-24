@@ -18,9 +18,9 @@ from types import MappingProxyType
 from typing import Any
 
 import yaml
-
-from agentloom.config.yaml_loader import UniqueKeySafeLoader
+from agentloom.config.config_validation import ExtensionTarget
 from agentloom.config.paths import resolve_config_path
+from agentloom.config.yaml_loader import UniqueKeySafeLoader
 
 from .runtime import HookPlan
 from .types import HOOK_EVENT_NAMES, HookEvent, HookHandler
@@ -34,7 +34,7 @@ _TOOL_EVENTS = frozenset(
         HookEvent.POST_TOOL_USE_FAILURE,
     }
 )
-_ENTRY_FIELDS = frozenset({"id", "matcher", "command", "timeout", "enabled"})
+_ENTRY_FIELDS = frozenset({"id", "matcher", "command", "timeout", "enabled", "module", "function"})
 _BUNDLE_REFERENCE_FIELDS = frozenset({"path", "enabled"})
 _BUNDLE_MANIFEST_FIELDS = frozenset({"name", "description", "hooks"})
 
@@ -87,15 +87,13 @@ class HookConfigLayer:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class ShellHookSpec:
-    """Validated immutable representation of one executable Shell Hook."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _HookSpec:
+    """Shared identity, matching and provenance for configured Hooks."""
 
     hook_id: str
     event: HookEvent
     matcher: str
-    command: str
-    timeout: float
     cwd: Path
     project_root: Path
     source_path: Path
@@ -114,13 +112,15 @@ class ShellHookSpec:
         assert self._compiled_matcher is not None
         return self._compiled_matcher.fullmatch(tool_name) is not None
 
+    def target_fields(self) -> dict[str, Any]:
+        raise NotImplementedError
+
     def fingerprint_value(self) -> dict[str, Any]:
         return {
             "id": self.hook_id,
             "event": self.event.value,
             "matcher": self.matcher,
-            "command": self.command,
-            "timeout": self.timeout,
+            **self.target_fields(),
             "cwd": str(self.cwd),
             "project_root": str(self.project_root),
             "source_path": str(self.source_path),
@@ -131,16 +131,33 @@ class ShellHookSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class ShellHookSpec(_HookSpec):
+    command: str
+    timeout: float
+
+    def target_fields(self) -> dict[str, Any]:
+        return {"command": self.command, "timeout": self.timeout}
+
+
+@dataclass(frozen=True, slots=True)
+class PythonHookSpec(_HookSpec):
+    target: ExtensionTarget
+
+    def target_fields(self) -> dict[str, Any]:
+        return self.target.model_dump()
+
+
+@dataclass(frozen=True, slots=True)
 class _HookDeclaration:
     hook_id: str
     event: HookEvent
-    spec: ShellHookSpec | None
+    spec: _HookSpec | None
 
 
 @dataclass(frozen=True, slots=True)
 class _BundleUpdate:
     name: str
-    specs: tuple[ShellHookSpec, ...] | None
+    specs: tuple[_HookSpec, ...] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +182,7 @@ class HookPlanCompiler:
         indexed_layers.sort(key=lambda item: (item[1].priority, item[0]))
         parsed = tuple(self._parse_layer(layer) for _index, layer in indexed_layers)
 
-        effective: list[ShellHookSpec] = []
+        effective: list[_HookSpec] = []
         id_events: dict[str, HookEvent] = {}
         for parsed_layer in parsed:
             for update in parsed_layer.bundles:
@@ -198,9 +215,9 @@ class HookPlanCompiler:
 
     @staticmethod
     def _replace_by_id(
-        specs: list[ShellHookSpec],
-        replacement: ShellHookSpec,
-    ) -> list[ShellHookSpec]:
+        specs: list[_HookSpec],
+        replacement: _HookSpec,
+    ) -> list[_HookSpec]:
         return [
             spec for spec in specs if spec.hook_id != replacement.hook_id
         ] + [replacement]
@@ -335,7 +352,7 @@ class HookPlanCompiler:
         reference_name: str,
         bundle_root: Path,
         manifest_path: Path,
-    ) -> tuple[ShellHookSpec, ...]:
+    ) -> tuple[_HookSpec, ...]:
         try:
             loaded = yaml.load(
                 manifest_path.read_text(encoding="utf-8"),
@@ -367,7 +384,7 @@ class HookPlanCompiler:
                 f"Unknown hook event in {manifest_path}: {', '.join(unknown)}"
             )
 
-        specs: list[ShellHookSpec] = []
+        specs: list[_HookSpec] = []
         seen: dict[str, HookEvent] = {}
         for event_name, entries in hooks.items():
             event = HookEvent(event_name)
@@ -428,11 +445,6 @@ class HookPlanCompiler:
                 )
             return _HookDeclaration(hook_id, event, None)
 
-        raw_command = raw.get("command")
-        if not isinstance(raw_command, str) or not raw_command.strip():
-            raise ValueError(f"Enabled Hook {location} requires a non-empty command")
-        command = raw_command.strip()
-
         raw_matcher = raw.get("matcher", "*")
         if not isinstance(raw_matcher, str) or not raw_matcher.strip():
             raise ValueError(f"{location}.matcher must be a non-empty string")
@@ -448,19 +460,10 @@ class HookPlanCompiler:
             except re.error as exc:
                 raise ValueError(f"{location} has invalid matcher {matcher!r}: {exc}") from exc
 
-        raw_timeout = raw.get("timeout", DEFAULT_HOOK_TIMEOUT_SECONDS)
-        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
-            raise ValueError(f"{location}.timeout must be a positive number")
-        timeout = float(raw_timeout)
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError(f"{location}.timeout must be a positive finite number")
-
-        spec = ShellHookSpec(
+        common = dict(
             hook_id=hook_id,
             event=event,
             matcher=matcher,
-            command=command,
-            timeout=timeout,
             cwd=cwd.resolve(),
             project_root=Path(layer.agent_root),
             source_path=source_path.resolve(),
@@ -469,6 +472,22 @@ class HookPlanCompiler:
             bundle_name=bundle_name,
             _compiled_matcher=compiled,
         )
+        if "module" in raw or "function" in raw:
+            if "command" in raw or "timeout" in raw:
+                raise ValueError(f"{location}: command and timeout apply only to Shell Hooks")
+            target = ExtensionTarget.model_validate({k: raw[k] for k in ("module", "function") if k in raw})
+            spec = PythonHookSpec(**common, target=target)
+        else:
+            raw_command = raw.get("command")
+            if not isinstance(raw_command, str) or not raw_command.strip():
+                raise ValueError(f"Enabled Hook {location} requires a non-empty command or module + function")
+            raw_timeout = raw.get("timeout", DEFAULT_HOOK_TIMEOUT_SECONDS)
+            if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+                raise ValueError(f"{location}.timeout must be a positive number")
+            timeout = float(raw_timeout)
+            if not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError(f"{location}.timeout must be a positive finite number")
+            spec = ShellHookSpec(**common, command=raw_command.strip(), timeout=timeout)
         return _HookDeclaration(hook_id, event, spec)
 
     @staticmethod
@@ -491,7 +510,7 @@ class HookPlanCompiler:
             )
 
     @staticmethod
-    def _handler_for(spec: ShellHookSpec) -> HookHandler:
+    def _handler_for(spec: _HookSpec) -> HookHandler:
         def execute(context):
             # Compiling definitions must not import tool/process execution
             # implementations. Resolve transport only when this Hook runs.
@@ -501,18 +520,19 @@ class HookPlanCompiler:
         return HookHandler(
             event=spec.event,
             pattern=spec.matcher,
-            callback=execute,
+            callback=execute if isinstance(spec, ShellHookSpec) else None,
             source=f"{spec.layer_name}:{spec.source_path}#{spec.hook_id}",
             hook_id=spec.hook_id,
             source_path=str(spec.source_path),
             cwd=str(spec.cwd),
-            shell_spec=spec,
+            shell_spec=spec if isinstance(spec, ShellHookSpec) else None,
+            python_spec=spec if isinstance(spec, PythonHookSpec) else None,
         )
 
     @staticmethod
     def _fingerprint(
         internal_handlers: tuple[HookHandler, ...],
-        specs: list[ShellHookSpec],
+        specs: list[_HookSpec],
     ) -> str:
         payload = {
             "internal": [
@@ -540,4 +560,5 @@ __all__ = [
     "HookConfigLayer",
     "HookPlanCompiler",
     "ShellHookSpec",
+    "PythonHookSpec",
 ]

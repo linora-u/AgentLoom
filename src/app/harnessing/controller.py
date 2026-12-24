@@ -454,11 +454,11 @@ class ImprovementController:
 
     def _capture_models(self, project_root, application_root):
         from agentloom.config.config import load_project_config
+        from agentloom.config.llm_config import LLMConfig
 
         with self._private_bindings():
             config = load_project_config(project_root)
-            catalog = config.llm.overlay_from_yaml(application_root / "config/model.yaml")
-            catalog = catalog.patch_from_yaml(application_root / "config/model.local.yaml")
+            catalog = LLMConfig.from_directory(application_root / "config", base=config.llm)
         self.model_config = catalog.model_dump(mode="json")
 
     def prepare(self):

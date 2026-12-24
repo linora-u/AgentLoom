@@ -2,17 +2,14 @@
 
 Each invocation creates a new private workspace; existing evidence is never
 overwritten. Assertions inspect actual tool records and effects, not just the
-model's final answer. The private model.yaml is copied but never included in a
-report. Run this script with the worktree's own interpreter.
+model's final answer. The model catalog is bound in memory. Run this script with the worktree's own interpreter.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -22,6 +19,7 @@ import psutil
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 CASES = (
     "mcp", "mcp_nested", "mcp_error", "goal", "skill", "skill_proposal", "memory", "context",
     "worker", "parallel_workers", "goal_worker",
@@ -183,8 +181,6 @@ def run_case(case: str, workspace: Path, *, model_type: str | None = None) -> di
     })
     config = workspace / "config"
     config.mkdir(mode=0o700)
-    shutil.copyfile(ROOT / "config" / "model.yaml", config / "model.yaml")
-    os.chmod(config / "model.yaml", 0o600)
     system = {
         "runtime": {"root_dir": str(workspace / "runtime")},
         "checkpoint": {"enabled": True, "cleanup_on_success": False},
@@ -213,10 +209,11 @@ def run_case(case: str, workspace: Path, *, model_type: str | None = None) -> di
     workflow.write_text(yaml.safe_dump(definition))
 
     from agentloom.app.runner import execute_app
-    from agentloom.config.config import bind_config, load_project_config
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
 
     started_at = datetime.now(UTC).isoformat()
-    with bind_config(load_project_config(workspace)):
+    with bind_config(live_config(workspace)):
         result = execute_app(workflow, file_logging=True)
     records = tool_records(workspace / "runtime")
     dump(workspace / "tool-records.json", records)
@@ -241,7 +238,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--model-type", help="Use an existing model.yaml profile for cross-provider validation")
+    parser.add_argument("--model-type", help="Use an existing model profile for cross-provider validation")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     if workspace.exists():

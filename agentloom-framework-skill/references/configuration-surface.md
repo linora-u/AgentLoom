@@ -22,8 +22,9 @@
 | 配置面 | 写在哪里 | 用途 | 关键规则 |
 |---|---|---|---|
 | 全局系统配置 | `config/system.yaml` | runtime root、日志、工具、权限、shell、skills、checkpoint 等系统行为 | 存储根与保留策略只在此处生效；应用可覆盖日志和 Trace；字典 deep merge，列表整段替换 |
-| 项目模型配置 | `config/model.yaml` | 模型类型、密钥、网关、推理参数、限流、重试 | 独立于系统配置；应用可按模型名整条覆盖；通常被 `.gitignore` 忽略 |
-| 应用模型覆盖 | `applications/<app>/config/model.yaml` | 当前应用的模型及默认类型 | 同名模型整条替换，其他项目模型保留；Agent YAML 只选择模型类型 |
+| 项目模型配置 | `config/system.yaml` 的 `model` | 模型类型、协议、网关、推理参数、限流、重试 | 允许应用按模型名整条覆盖 |
+| 私有字段 | 项目或应用 `config/model.local.yaml` | 凭据、请求头和私有参数 | 在同级公开模型之上按字段覆盖，禁止提交 |
+| 应用模型覆盖 | `applications/<app>/config/system.yaml` | 当前应用的模型及默认类型 | 同名模型整条替换，其他项目模型保留；Agent YAML 只选择模型类型 |
 | 应用级系统覆盖 | `applications/<app>/config/system.yaml` | 当前应用专属的系统行为覆盖 | 从 Agent YAML 路径向上找到最近 `workflows/`，其父目录即 app root |
 | Agent YAML | `applications/<app>/workflows/*.yaml` | 单个 Agent 的可选长期指令、必填任务、工具、模型类型、运行模式 | 只有白名单字段会 overlay 到系统配置，其余是 Agent 自身属性 |
 | Worker YAML | `applications/<app>/workflows/worker_agents/*.yaml` | 被 Supervisor 调用的 Agent 工具 | 仅被 `worker_agents` 显式引用时注册；Tool 复用 Worker 的 `name` 和 `description` |
@@ -35,13 +36,18 @@
 
 LLM 配置不参与这个链条。`model`、`llm`、`langfuse` 写进 `system.yaml` 或 Agent YAML 会被过滤并警告。
 
-Application 级 `config/system.yaml` 可覆盖 `logging` 与 `runtime.trace`，只影响当前应用。`runtime.root_dir` 和保留策略仍只允许写在项目根 `config/system.yaml`；应用不能改变任务发现与存储边界。Agent YAML 不接受 `runtime`、`logging` 或 `checkpoint`；`checkpoint` 由项目或应用级 system 配置控制。
+Application 级 `config/system.yaml` 可覆盖 `logging` 与 `trace`，只影响当前应用。`runtime.root_dir` 和保留策略仍只允许写在项目根 `config/system.yaml`；应用不能改变任务发现与存储边界。Agent YAML 不接受 `runtime`、`logging` 或 `checkpoint`；`checkpoint` 由项目或应用级 system 配置控制。
 
 `tools_mapping` 已移除；Supervisor 与 Worker 的共享预检和实际构建都拒绝此字段。Skill 不授予工具，应通过 Agent 的 `tools` / `toolsets` 配置能力。
 
 需要隔离子进程时只允许使用 `AGENTLOOM_RUNTIME_ROOT` 覆盖整套 canonical runtime home；禁止恢复 self-learning 专用 root 或让日志/checkpoint/session 分根。
 
+在项目或应用 `system.yaml` 里用 `trace: {backend: local}` 保留本地记录，或用 `trace: {backend: "off"}` 关闭追踪。自定义时用 `trace: {module: my_app.extensions.trace, function: create_trace_backend}`。工厂接收当前 Run 的 `context`，返回绑定同一上下文的 `TraceRecorder` 实例。框架负责关闭。不要在 Agent YAML 配置 Trace，或在同一文件混用 `trace` 和 `runtime.trace`。
+
 ## Worker 有限批处理策略
+
+应用可直接写 `agents: {review: {path: workflows/review.yaml, concurrency: 3}}`。每个角色的两个字段都必填，共用同一路径的角色必须使用相同容量，不可同时声明 `worker_execution.workers`。
+
 
 `worker_execution` 只写在项目/Application `config/system.yaml`。项目提供
 `defaults.concurrency`；Application 还可用 `workers.<Application-relative YAML path>.concurrency`
@@ -71,7 +77,7 @@ PI 动态工具可通过 `agentloom.execution.tool_context.current_tool_call_con
 工具执行依赖使用 `agentloom.execution.tool_context.ToolContext` 类型注解注入，
 该参数不进入模型 Schema。创建阶段的 `ToolFactoryContext` 与执行阶段分开；
 可信 bindings 由 Gateway 在创建时捕获，执行时通过 `ctx.bindings` 访问。
-大结果的保存和分页由工具负责。`runtime.trace.mode: off` 不创建临时 Trace、
+大结果的保存和分页由工具负责。`trace.backend: "off"` 不创建临时 Trace、
 自动 ContextEngine 存储或隐式 ContextRef，也不自动追加读取工具。
 完整用法见 `docs/en/tool_context.md`。
 
@@ -95,7 +101,7 @@ task: |
 | `system_prompt` | `str` / `{path: str}` | 可选长期指令；路径相对当前 YAML |
 | `task` | `str` / `list[str]` | 必填；列表项在同一 Agent 会话中依次发送 |
 | `tools` | `list[dict]` | 预定义工具写 `name`；普通动态工具写 `name/module/function`；任务专属 Schema 写 `name/factory` |
-| `model_type` | `str` | 选择 `config/model.yaml` 中定义的模型类型；缺失时使用 `model.default_model_type` |
+| `model_type` | `str` | 选择 `config/system.yaml` 中定义的模型类型；缺失时使用 `model.default_model_type` |
 | `runtime_options.smart_summary` | `bool` | smol 智能摘要；默认 `true` |
 | `runtime_options.max_consecutive_model_errors` | 正整数 | smol 连续模型错误上限；默认 `5` |
 | `runtime_options.max_steps` | 正整数 | smolagents/PI 最大执行步数，默认 80；PI 一次完整模型回复及其工具批次计一步，达到上限仍未完成则失败 |
@@ -111,7 +117,7 @@ task: |
 
 后端参数仅解释 `runtime_options`；旧顶层 smol 参数静默忽略，不转换、不拒绝。`max_steps` 两个基座均支持，其他 smol 专属参数不要复制到 PI。`on` / `off` 必须加引号，`prompt_template_path` 必须是字符串。
 
-PI 的 `max_steps` 由 AgentLoom 通过原生 `finishTurn/prepareRequest` 执行，不能当作 SDK 的 Settings 参数透传，也不写进 `model.yaml`。最后一步已经保存成功或自然完成时正常交付；尚需继续则记录 `max_steps_error`，报 `category=max_steps`，不自动重开任务。错误修正和 Stop 继续共用当前调用预算，恢复保留已记录步数，独立 Worker 各自计数。原生 compact 的摘要请求不占对话步数。业务 Tool 只校验参数和业务，不读取框架步号或维护执行与修正预算。
+PI 的 `max_steps` 由 AgentLoom 通过原生 `finishTurn/prepareRequest` 执行，不能当作 SDK 的 Settings 参数透传，也不写进 `system.yaml`。最后一步已经保存成功或自然完成时正常交付；尚需继续则记录 `max_steps_error`，报 `category=max_steps`，不自动重开任务。错误修正和 Stop 继续共用当前调用预算，恢复保留已记录步数，独立 Worker 各自计数。原生 compact 的摘要请求不占对话步数。业务 Tool 只校验参数和业务，不读取框架步号或维护执行与修正预算。
 
 例如在当前 Agent 的 YAML 中限制步数并保留原生自动压缩：
 
@@ -201,7 +207,9 @@ skills, tool_metadata, tool_output_limits
 | `runtime_options` | 由选中基座解释；混合应用推荐在各 Agent 定义中配置 |
 | `context_engine` | 可逆上下文压缩：工具原文进本地 store，模型可见压缩预览和 `ContextRef` |
 | `skills` | `{paths: [...]}` 额外 Skill 发现目录 |
-| `hooks` | 独立直接 Shell Hook 与显式 `HOOK.yaml` Bundle |
+| `hooks` | Python、Shell 和显式 `HOOK.yaml` Bundle |
+| `agents` | 只在应用级定义，按角色声明 Worker 的 `path` 和 `concurrency` |
+| `trace` | 每个 Run 使用一个记录器，`backend: local`、`backend: "off"` 或 `module` + `function` 三选一 |
 | `runtime` | 存储根与保留策略只允许全局配置；应用可覆盖 `trace` |
 | `logging` | `level/console_enabled/file_enabled/max_file_bytes/backup_count`；run-scoped，可由应用覆盖 |
 | `default_toolsets` | 默认加载 toolset 名列表 |
@@ -324,7 +332,7 @@ todo_write
 实际完整列表以 `src/tools/catalog.py` 的 `ToolSpec` catalog 为准。读取 metadata
 不得导入具体工具；Runtime implementation 只通过 `src/tools/loader.py` 按需加载。
 
-## model.yaml 配置面
+## system.yaml 的 model 配置
 
 基本结构：
 
@@ -335,7 +343,6 @@ model:
     adapter: openai_chat
     model: "anthropic/claude-..."
     base_url: "https://..."
-    api_key: "..."
     temperature: 0.2
     max_tokens: 8192
     timeout: 300
@@ -349,7 +356,7 @@ model:
 - 仅 smolagents 开启 `smart_summary` 时要求 `summary`；Pi 不要求独立摘要模型。
 - `default_model_type` 和 `common` 是保留 key，不作为模型类型。
 - 模型类型名可自定义；`powerful`、`fast` 只是约定名。
-- Agent YAML 只能写 `model_type`，不能写 LLM 参数。框架自动加载项目及 Agent 所属应用的 `config/model.yaml`，同名模型整条替换，其他全局模型保留。
+- Agent YAML 只能写 `model_type`，不能写 LLM 参数。框架自动加载项目及 Agent 所属应用的 `config/system.yaml`，同名模型整条替换，其他全局模型保留。
 - 每个模型类型必须有 `model` 和 `adapter`。`model` 是传给 LiteLLM 的不透明名字，不从前缀推断协议。
 
 模型类型字段：
@@ -359,7 +366,7 @@ model:
 | `adapter` | Wire protocol，必填：`openai_chat`、`openai_responses`、`anthropic_messages` |
 | `model` | LiteLLM 模型 ID，必填 |
 | `base_url` | API 网关 |
-| `api_key` | API key |
+| `api_key` | 私有 `model.local.yaml` 中的 API key |
 | `description` | 日志/文档描述 |
 | `temperature` | 温度 |
 | `max_tokens` | 整数或 `"max"` |
@@ -437,7 +444,18 @@ prompt 只展示 catalogue，模型调用 `skill(name)` 后才获得选中正文
 
 ## Hooks 配置
 
-Hook 只能由全局 system、应用 system 或 Agent YAML 的顶层 `hooks:` 显式声明：
+在全局 system、应用 system 或 Agent YAML 的顶层 `hooks:` 直接引用可信 Python 函数，不需要第二次注册。
+
+```yaml
+hooks:
+  Stop:
+    - id: review-complete
+      module: my_app.extensions.review
+      function: check_review
+```
+
+Python 函数同步接收 `HookContext`，返回 `HookResult` 或 `None`。宿主提供的 `context.bindings` 可以与 Tool 共享对象。Shell Hook 和可复用的 Bundle 也可直接声明。
+
 
 ```yaml
 hooks:
@@ -463,7 +481,7 @@ SubagentStart, SubagentStop,
 TaskCreated, TaskCompleted,
 ```
 
-条目只允许 `id`、`matcher`、`command`、`timeout`、`enabled`。Shell stdin 是版本化 JSON，stdout 统一为 `decision`、`modified_input`、`agent_context`、`user_message`、`reason`、`telemetry`。`PreToolUse` 和 `Stop` 是 fail-closed gate；其余事件是 fail-open observer。
+用 `id` 标识检查，按需设置 `matcher` 和 `enabled`。Python 使用 `module` 与 `function`，Shell 使用 `command` 和可选 `timeout`。Shell stdin 是版本化 JSON，stdout 统一为 `decision`、`modified_input`、`agent_context`、`user_message`、`reason`、`telemetry`。`PreToolUse` 和 `Stop` 是 fail-closed gate；其余事件是 fail-open observer。
 
 配置层级为 global system、application system、Agent；高层同事件同 ID 完整替换或用 `enabled:false` 删除，禁止字段级合并和跨事件复用 ID。`matcher` 省略或 `"*"` 表示全部，否则按完整匹配正则。所有匹配 Hook 顺序执行；`PreToolUse` 转换逐个传递，阻断后立即短路。
 
@@ -527,8 +545,8 @@ dict 形式也支持 `paths: [...]`；`mcp_servers: null` 是有效的空配置�
 
 - 只有当前应用需要的配置，优先放 `applications/<app>/config/system.yaml` 或 Agent YAML；不要改全局 `config/system.yaml`。
 - 配置越少越好。新增配置前先确认它改变用户可观察行为；能用代码默认表达的边界不要暴露成开关。
-- 只有模型路由和 API 参数进 `config/model.yaml`；不要把 endpoint、key、temperature 写进 Agent YAML。
+- 模型路由和公共 API 参数写入 `config/system.yaml`，凭据写入 `config/model.local.yaml`；不要把 endpoint、key、temperature 写进 Agent YAML。
 - Worker 需要权限就写在 Worker YAML 或 app-level system；不要指望 Supervisor 传下去。
 - 普通列表覆盖是替换，不是追加；`toolsets` 要写完整意图。Skill 发现保留各层来源，分别解析每层 `skills.paths`，再按作用域处理同名覆盖。
-- 确定性逻辑放 `agent_tools/*.py`，推理协议放 workflow，长期领域协议才放 Skill。
-- 需要 Hook 时创建应用私有 Hook Bundle，通过顶层 `hooks.bundles` 显式引用；不要创建承载 Hook 的 Skill。
+- 确定性逻辑放 `extensions/*.py`，推理协议放 workflow，长期领域协议才放 Skill。
+- 需要 Hook 时直接声明同步 Python 函数、Shell 命令或显式引用 Hook Bundle；不要创建承载 Hook 的 Skill。

@@ -1356,3 +1356,35 @@ def test_required_trace_failure_is_infrastructure_instead_of_collectable_item_er
         assert isinstance(caught.value.original_error, TraceStorageError)
         assert [o.status for o in caught.value.outcomes] == ["failed", "canceled"]
     assert len(probe.starts) == 1
+
+
+def test_named_agent_roles_share_the_canonical_execution_policy(batch_project):
+    from agentloom.app import Application
+
+    root, application, _, _, write = batch_project
+    role = {"path": "workflows/worker.yaml", "concurrency": 3}
+    write(application / "config/system.yaml", {"agents": {"initial": role, "refined": role.copy()}})
+    with Application.open(application, project_root=root, file_logging=False) as app:
+        worker = app.worker(role["path"])
+        assert worker.map([WorkItem("item", {"value": 3})]).execution.concurrency == 3
+        assert worker.map([WorkItem("item", {"value": 4})], concurrency=2).execution.concurrency == 2
+        assert app.application_config["agents"]["refined"] == role
+
+
+@pytest.mark.parametrize("invalid", [
+    {"agents": {"a": {"path": "workflows/worker.yaml", "concurrency": True}}},
+    {"agents": {"a": {"path": "../worker.yaml", "concurrency": 2}}},
+    {"agents": {"a": {"path": "workflows/worker.yaml", "concurrency": 2, "typo": "x"}}},
+    {"agents": {"a": {"path": "workflows/worker.yaml", "concurrency": 2},
+                "b": {"path": "workflows/worker.yaml", "concurrency": 3}}},
+    {"agents": {"a": {"path": "workflows/worker.yaml", "concurrency": 2}},
+     "worker_execution": {"workers": {"workflows/worker.yaml": {"concurrency": 3}}}},
+])
+def test_invalid_named_agent_policy_is_rejected_before_a_run(batch_project, invalid):
+    from agentloom.app import Application
+
+    root, application, _, _, write = batch_project
+    write(application / "config/system.yaml", invalid)
+    with pytest.raises(ValueError):
+        with Application.open(application, project_root=root, file_logging=False):
+            pytest.fail("accepted an ambiguous or invalid Agent policy")

@@ -28,11 +28,19 @@ def create_context_save(_factory):
     return replace(binding, terminal_on_success=True)
 
 
+def observe_save(context):
+    from agentloom.execution.hooks import HookResult
+
+    with context.bindings["lock"]:
+        context.bindings["seen_hooks"].append(context.tool_call_id)
+    return HookResult()
+
+
 def test_equal_inputs_inject_distinct_work_context_after_factory_scope_ends(tmp_path):
     identities = [f"host-only-{index}" for index in range(5)]
     targets = {identity: [] for identity in identities}
     observed = {}
-    dependencies = {"targets": targets, "observed": observed, "lock": RLock()}
+    dependencies = {"targets": targets, "observed": observed, "lock": RLock(), "seen_hooks": []}
     turns = [[(f"save-{index}", "save_value", {"value": 7})] for index in range(5)]
     with model_service(turns=turns) as (url, requests):
         definition = project(tmp_path, url)
@@ -40,6 +48,9 @@ def test_equal_inputs_inject_distinct_work_context_after_factory_scope_ends(tmp_
         value["tools"] = [{"name": "save_value", "factory": {
             "module": __name__, "function": "create_context_save",
         }}]
+        value["hooks"] = {"PreToolUse": [{
+            "id": "observe-save", "module": __name__, "function": "observe_save", "matcher": "save_value",
+        }]}
         definition.write_text(yaml.safe_dump(value))
         with bind_config(load_project_config(tmp_path)), Application.open(
             definition.parents[1], project_root=tmp_path
@@ -51,6 +62,7 @@ def test_equal_inputs_inject_distinct_work_context_after_factory_scope_ends(tmp_
     assert all(outcome.status == "success" for outcome in result.outcomes), result.to_dict()
     assert targets == {identity: [7] for identity in identities}
     assert set(observed) == set(identities)
+    assert sorted(dependencies["seen_hooks"]) == sorted(ctx.call_id for ctx in observed.values())
     assert len({id(context) for context in observed.values()}) == 5
     assert all(context.bindings["lock"] is dependencies["lock"] for context in observed.values())
     for _, request, _ in requests:

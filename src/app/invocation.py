@@ -365,11 +365,14 @@ class AgentInvocation:
                 **hook_agent_config,
                 "goal": deepcopy(owner._config["goal"]),
             }
+        from agentloom.app.tool_factory import current_extension_bindings
+
         hook_run = HookRun(
             owner._hook_plan,
             local_run_id=active_context.local_run_id or "",
             root_run_id=active_context.root_run_id or "",
             parent=active_context.hook_run,
+            bindings=current_extension_bindings(),
             agent_config=hook_agent_config,
             project_root=str(C.agent_root),
         )

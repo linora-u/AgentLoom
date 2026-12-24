@@ -20,9 +20,9 @@
 | Tool 成功后结束当前 Agent | `ToolBinding.terminal_on_success` |
 | 限制 Agent 最大执行步数 | Agent YAML 的 `runtime_options.max_steps`；由对应 Runtime 执行 |
 | PI 上下文自动压缩 | PI 原生 `runtime_options.compaction`；遵循 SDK 默认设置 |
-| 模型、协议、凭据、超时和重试 | 项目或 Application 的 `config/model.yaml`，Agent YAML 只写 `model_type` |
+| 模型、协议、凭据、超时和重试 | 公开字段写 `config/system.yaml`，私有凭据写 `config/model.local.yaml`，Agent YAML 用 `model_type` 选择 |
 | 日志、checkpoint、toolsets、MCP、自学习 | `config/system.yaml` 或已允许的 Agent YAML 覆盖 |
-| Hook 生命周期行为 | 显式 Hook Bundle |
+| Hook 生命周期行为 | 在 `hooks` 中显式绑定 Python 函数、Shell 命令或 Bundle |
 | Skill 指令和资源 | Application 或项目 `skills/` |
 | PI / smolagents 差异 | 对应 `src/runtimes/` Adapter；Application 不包装 Runtime |
 
@@ -35,7 +35,7 @@
 ```text
 applications/<app>/
 ├── workflows/*.yaml
-├── agent_tools/          # 领域函数、Tool factory、Schema 与校验
+├── extensions/          # 领域函数、Tool factory、Schema 与校验
 ├── config/               # 仅需要的 Application 覆盖
 ├── <app>_app.py          # 仅在需要预处理、批处理或确定性后处理时存在
 └── README.md
@@ -56,9 +56,9 @@ applications/<app>/
 
 - `YamlConfiguredAgent` 子类，尤其覆盖 `_build_tool_gateway()`、`build_runtime()` 或模型选择。
 - Application 自己实现的 Runtime、Tool Gateway、Worker 调度器、错误协议、日志或 checkpoint。
-- Tool 内硬编码 `max_turns`、失败修正次数，或读取 Hook 步号来控制 Agent 结束。优先用 `runtime_options.max_steps`，不把预算字段放进 `model.yaml`。
+- Tool 内硬编码 `max_turns`、失败修正次数，或读取 Hook 步号来控制 Agent 结束。优先用 `runtime_options.max_steps`，不把预算字段放进 `system.yaml`。
 - 手动解析 Agent YAML、复制 Agent 配置白名单或自行推导 Application/Worker 路径。
-- Application 从另一种配置文件加载模型，再拼装 `LLMConfig`，而标准 `config/model.yaml` 已能表达相同内容。
+- Application 从另一种配置文件加载模型，再拼装 `LLMConfig`，而标准 `config/system.yaml` 已能表达相同内容。
 - 用 Prompt 约定代替 AgentLoom 已支持的 `input_schema`、`output_schema`、Tool Schema 或 `terminal_on_success`。
 - 为一次调用再包一层只转发参数和返回值的 Adapter。
 

@@ -6,7 +6,7 @@
 > **Document scope**: This document details **every** configuration parameter in Agent YAML.
 > For override relationships between configuration files, see [Configuration System Overview](config-overview.md).
 > For `config/system.yaml`, see [System Configuration Reference](system_config.md).
-> For `config/model.yaml`, see [LLM Configuration Reference](llm_config.md).
+> For `config/system.yaml`, see [LLM Configuration Reference](llm_config.md).
 
 Agent YAML defines one Agent's optional long-lived instructions, required user task, tools, model, and Skills. Agents have two roles: **Supervisor** (multi-Agent orchestrator) and **Worker** (specific task executor).
 The required `agent_runtime` field selects the Agent runtime; registered values
@@ -15,7 +15,7 @@ tool calls.
 
 Both roles use `.yaml` or `.yml` definitions. A Markdown file may supply the content of `system_prompt.path`, but is not an Agent definition. CLI, Schedule, and Python read the same YAML task.
 
-> ⚠️ **LLM Configuration Isolation**: `model`/`llm`/`langfuse` in Agent YAML are automatically filtered with a warning. LLM parameters can only be defined in `config/model.yaml`; Agents select which predefined model type to use via the `model_type` field.
+> Select a model with `model_type`. Keep profiles in `config/system.yaml` and credentials in `config/model.local.yaml`.
 
 ---
 
@@ -450,7 +450,7 @@ text. A provider or model without structured-tool support fails directly.
 
 ### 3.7 `model_type` — Model Selection
 
-Agent YAML cannot directly modify LLM parameters, but can **select** which model type defined in `config/model.yaml` to use via `model_type`.
+Agent YAML cannot directly modify LLM parameters, but can **select** which model type defined in `config/system.yaml` to use via `model_type`.
 
 | Predefined Type | Use Case | Description |
 |-----------|----------|------|
@@ -458,7 +458,7 @@ Agent YAML cannot directly modify LLM parameters, but can **select** which model
 | `"fast"` | Simple classification, routing, lightweight Worker | Fast response, lower cost |
 | `"summary"` | Text summarization, information extraction | Medium capability |
 
-Custom type names from `model.yaml` are also supported (e.g., `"code_review"`).
+Custom type names from `system.yaml` are also supported (e.g., `"code_review"`).
 
 **Resolution logic**:
 1. Agent YAML specifies `model_type` → Uses that value; if the type doesn't exist, **raises an error (`ValueError`) directly, no silent fallback**.
@@ -1383,20 +1383,9 @@ The following fields are processed independently as Agent properties and are not
 | `skills` | Independent three-layer stacking loading (see [3.8](#38-skills--skill-package-configuration)) |
 | `agent_runtime` / `model_type` | Agent runtime and model-type selectors |
 
-### 9.4 LLM Configuration Isolation
+### 9.4 Model and extension settings
 
-The following keys in Agent YAML are **automatically filtered** (`_LLM_ONLY_TOP_LEVEL_KEYS`):
-
-| Filtered Key | Only Valid Location |
-|-------------|-------------|
-| `model` | `config/model.yaml` |
-| `llm` | `config/model.yaml` |
-| `langfuse` | `config/model.yaml` |
-
-```
-WARNING: Ignoring top-level key 'model' in agent config;
-         LLM settings must come from config/model.yaml only.
-```
+Agent YAML rejects `model`, `llm`, `langfuse`, `agents` and `trace`. Define shared model profiles and the Run's recorder in `system.yaml`. Named Worker routes belong to Application `system.yaml`. Declare tools and [hooks](hooks.md) here with the Python `module` and `function` to call. The module must be importable by the host.
 
 ### 9.5 Deep Merge Rules
 
@@ -1628,7 +1617,7 @@ These tolerance mechanisms significantly reduce wasted retries caused by LLM out
 | `system_prompt` | ❌ | ✅ | ✅ | `str` / `{path: str}` | Runtime default instructions |
 | `goal` | ❌ | ✅ | ❌ | `bool`/`dict` | `false` |
 | `tools` | ❌ | ✅ | ✅ | `list[dict]` | `[]` |
-| `model_type` | ❌ | ✅ | ✅ | `str` | `model.default_model_type` from `config/model.yaml`; no implicit default |
+| `model_type` | ❌ | ✅ | ✅ | `str` | `model.default_model_type` from `config/system.yaml`; no implicit default |
 | `runtime_options.prompt_template_path` | ❌ | ✅ | ✅ | `str` | Not set |
 | `runtime_options.planning_interval` | ❌ | ✅ | ✅ | `int` | Not set |
 | `runtime_options.todo_mode` | ❌ | ✅ | ✅ | `str` | `"auto"` |

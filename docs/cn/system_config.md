@@ -9,9 +9,7 @@
 
 `config/system.yaml` 是 AgentLoom 框架的**核心全局配置文件**，控制系统元数据、上下文压缩策略、顶层 prompt、全局 Skills、日志、工具系统、工作空间等。
 
-> ⚠️ **system.yaml 与 model.yaml 的隔离**：所有 LLM 相关配置（`model`、`llm`、`langfuse`）**必须且只能**放在 `config/model.yaml` 中。如果在 `system.yaml` 中写入这些键，框架会在加载时自动过滤并输出 warning 日志。详见 [LLM 配置文档](llm_config.md)。
-
-系统配置加载顺序为 `config/system.yaml` -> `applications/<app>/config/system.yaml`（可选）-> Agent 白名单覆盖。模型配置独立加载项目与所属应用的 `config/model.yaml`，应用同名模型整条覆盖项目模型。应用级 `system.yaml` 的发现基于 Agent YAML 配置文件路径：框架从该文件所在目录向上查找 `workflows/` 目录，其父目录即为应用根目录（app_root）。若 `app_root/config/system.yaml` 存在则自动叠加覆盖，不存在则跳过。嵌套应用（如 `my_app/sub_module`）会命中最近的 `workflows/` 目录，天然隔离。
+项目和应用都使用 `config/system.yaml`。离 Agent YAML 最近的上级 `workflows/` 目录的父目录就是应用根。应用可覆盖项目配置，Agent 只可覆盖指定字段。应用同名模型整条替换项目模型，凭据和私有请求头写在 `config/model.local.yaml`。详见 [模型配置](llm_config.md)。
 
 ---
 
@@ -44,6 +42,18 @@
 ---
 
 ## worker_execution — Worker 有限执行容量
+
+应用的 `config/system.yaml` 可以在一个地方声明 Worker 角色、相对应用根目录的路径和并发数。
+
+```yaml
+# Application config/system.yaml
+agents:
+  review:
+    path: workflows/worker_agents/pi_reader.yaml
+    concurrency: 3
+```
+
+每个角色的两个字段都必填，并发数必须为正整数。同一路径的角色必须使用相同容量。应用中 `agents` 与 `worker_execution.workers` 二选一。未单独配置的路径仍使用 `worker_execution.defaults.concurrency`。
 
 项目 `worker_execution.defaults.concurrency` 使用严格正整数，默认 **1**。
 Application 的 `config/system.yaml` 可覆盖默认值，并用 `workers` 表为真实的
@@ -369,7 +379,7 @@ shell_settings:
 
 `runtime` 定义框架唯一的存储根目录和有界保留策略；`logging` 控制控制台与 run-scoped 文件 backend。Logger 状态绑定当前 run，不再复用进程全局输出路径。
 
-Application 级 `config/system.yaml` 可覆盖当前应用的 `logging` 和 `runtime.trace`。存储根与保留策略仍只允许项目级配置，应用不能将任务发现移动到另一个 runtime root。Agent YAML 拒绝这两个配置段。
+Application 级 `config/system.yaml` 可覆盖当前应用的 `logging` 和 `trace`。存储根与保留策略仍只允许项目级配置，应用不能将任务发现移动到另一个 runtime root。Agent YAML 拒绝这两个配置段。
 
 隔离子进程或验证任务可设置 `AGENTLOOM_RUNTIME_ROOT`；它覆盖的是整个 canonical runtime home（runs、checkpoints、sessions、learning 与 `self_learning.db` 一起移动），不存在 self-learning 专用 root 覆盖。
 
@@ -378,7 +388,7 @@ Application 级 `config/system.yaml` 可覆盖当前应用的 `logging` 和 `run
 | 参数 | 类型 | 默认值 | 必选 | 说明 |
 |------|------|--------|------|------|
 | `runtime.root_dir` | `str` | `".agentloom"` | ❌ 否 | 框架运行时唯一根目录；相对路径从项目根解析，也支持绝对路径 |
-| `runtime.trace.mode` | `"full"` \| `"off"` | `"full"` | ❌ 否 | `full` 持久保存完整 Trace；`off` 停止 Trace 记录和自动 ContextRef 存储 |
+| `trace.backend` | `local` / `"off"` | `local` | 否 | 本地记录或关闭。仓库提供的项目配置选用 `"off"`。 |
 | `runtime.successful_run_retention_days` | `int` | `7` | ❌ 否 | 成功 run 目录保留天数 |
 | `runtime.failed_run_retention_days` | `int` | `30` | ❌ 否 | 失败/中断 run 目录保留天数 |
 | `runtime.artifact_retention_days` | `int` | `3` | ❌ 否 | 已保留 run 内原始 `artifacts/` 的保留天数 |
@@ -417,7 +427,9 @@ loom run applications/<app>/workflows/<agent>.yaml --no-file-log
 
 Agent 的持久 recall 使用 `.agentloom/workspaces/agents/<application_id>/<agent_path>/`。当前任务的 Todo 使用 canonical checkpoint 内的 `todos.json`。持久 Schedule 与调度服务状态使用 `.agentloom/schedules/`。所有框架运行状态消费者都遵循同一个 `runtime.root_dir`；Application 自有 output 目录保持独立。
 
-`runtime.trace.mode: off` 停止模型请求、响应和 Tool payload 的追踪记录，
+如需[自定义记录器](config-overview.md#3-模型与扩展)，用 `trace.module` 和 `trace.function` 替换 `trace.backend`。原有 `runtime.trace.mode` 支持 `full` 和 `"off"`，同一文件只可选择一种写法。
+
+`trace.backend: "off"` 停止模型请求、响应和 Tool payload 的追踪记录，
 不创建临时 Trace 或自动 ContextRef 存储。工具自行管理结果保存和分页读取，
 用法见 [Tool execution Context](../en/tool_context.md)。运行审计只保存身份、用量和状态等元数据，
 不保存工具输入输出正文，也不将 checkpoint 的任务正文复制到 Run 审计目录。

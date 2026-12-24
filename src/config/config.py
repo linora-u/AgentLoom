@@ -1,11 +1,8 @@
 """
 Unified configuration management.
 
-Configuration precedence (low -> high):
-1. config/system.yaml
-2. config/model.yaml
-3. applications/<app>/config/system.yaml  (optional, resolved via Agent YAML path)
-4. applications/<app>/config/model.yaml   (whole named model profiles replace project profiles)
+Each project/Application system.yaml supplies public settings and named model
+profiles. Resolve private overrides separately and never merge them into raw.
 """
 
 from __future__ import annotations
@@ -36,12 +33,10 @@ from .system_loader import (
     filter_llm_only_top_level_keys as _filter_llm_only_top_level_keys,
 )
 from .system_loader import load_config_mapping as _load_yaml
-from .system_loader import load_project_system_config
+from .system_loader import project_system_settings, public_catalog
 from .yaml_loader import load_unique_yaml
 
 SYSTEM_CONFIG_NAME = "system.yaml"
-MODEL_CONFIG_NAME = "model.yaml"
-LOCAL_MODEL_CONFIG_NAME = "model.local.yaml"
 _CAMPAIGN_LLM_CONFIG_FD_ENV = "AGENTLOOM_MEMORY_CAMPAIGN_LLM_CONFIG_FD"
 _MAX_CAMPAIGN_LLM_CONFIG_BYTES = 1024 * 1024
 _HARNESS_MODEL_CONFIG: ContextVar[LLMConfig | None] = ContextVar("agentloom_harness_private_model_config", default=None)
@@ -86,7 +81,7 @@ _WORKFLOW_OVERLAY_KEYS = {
     "hooks",
     "skills",
 }
-_GLOBAL_ONLY_TOP_LEVEL_KEYS = {"runtime", "logging"}
+_GLOBAL_ONLY_TOP_LEVEL_KEYS = {"runtime", "logging", "trace"}
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +109,7 @@ def _validate_review_model_references(
         if model_type and model_type not in configured:
             raise ValueError(
                 f"self_learning.review.{scope}.review_model '{model_type}' in "
-                f"{source_name} is not configured in config/model.yaml."
+                f"{source_name} is not configured in config/system.yaml."
             )
 
 
@@ -126,6 +121,7 @@ class ConfigLayerSnapshot:
     data: dict[str, Any]
     root: Path
     source_path: Path
+    catalog: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +133,7 @@ class EffectiveAgentConfigSnapshot:
     llm: LLMConfig | None = field(default=None, repr=False)
 
 
-def _load_llm_config(path: Path) -> LLMConfig:
+def _load_llm_config(directory: Path, system: dict[str, Any]) -> LLMConfig:
     """Load one capsule-only config pipe, otherwise use the normal disk file.
 
     Only the numeric descriptor is transported in the environment.  The
@@ -151,7 +147,7 @@ def _load_llm_config(path: Path) -> LLMConfig:
     if os.environ.get("AGENTLOOM_MEMORY_CAMPAIGN_CAPSULE_ACTIVE") == "1":
         fd_value = str(os.environ.pop(_CAMPAIGN_LLM_CONFIG_FD_ENV, "") or "")
     if not fd_value:
-        return LLMConfig.load_from_yaml(path)
+        return LLMConfig.from_directory(directory, system=system)
     try:
         fd = int(fd_value)
         if fd < 0:
@@ -427,7 +423,7 @@ _AGENT_MODEL_CONFIG: ContextVar[LLMConfig | None] = ContextVar("agentloom_model_
 
 
 def _load_merged_config(config_dir: Path | str | None = None) -> UnifiedConfig:
-    """Load global base configuration: ``config/system.yaml`` + ``config/model.yaml``.
+    """Load public project configuration and private model overrides.
 
     Application-level overlays (``applications/<app>/config/system.yaml``) are
     **not** handled here — they are resolved later in
@@ -442,8 +438,10 @@ def load_project_config(project_root: Path | str) -> UnifiedConfig:
     """Read an explicit project without mutating the process-wide config."""
     agent_root = Path(project_root).expanduser().resolve()
     config_root = agent_root / "config"
-    merged = load_project_system_config(agent_root, require_exists=False)
-    llm_config = _load_llm_config(config_root / MODEL_CONFIG_NAME)
+    system_path = config_root / SYSTEM_CONFIG_NAME
+    document = _load_yaml(system_path)
+    merged = project_system_settings(document, system_path)
+    llm_config = _load_llm_config(config_root, document)
     config = UnifiedConfig(merged, agent_root=agent_root, llm_config=llm_config)
     # Programmatic configs and the credential-pipe campaign are explicit
     # overrides. Only unchanged disk-loaded bases may be refreshed for a Run.
@@ -574,7 +572,7 @@ def extract_workflow_overlay(
     *,
     source_name: str = "workflow config",
 ) -> dict[str, Any]:
-    disallowed = sorted(_GLOBAL_ONLY_TOP_LEVEL_KEYS.intersection(config_map))
+    disallowed = sorted((_GLOBAL_ONLY_TOP_LEVEL_KEYS | {"model", "llm", "langfuse", "agents"}).intersection(config_map))
     if disallowed:
         raise ValueError(f"Unsupported global-only key(s) in Agent YAML {source_name}: {', '.join(disallowed)}. Use Application config/system.yaml for logging/trace policy.")
     if "harnessing" in config_map:
@@ -616,7 +614,7 @@ def build_effective_agent_config_snapshot(
     """Build merged Agent values while retaining every unmerged source.
 
     Merge order (low → high):
-    1. Global base (``config/system.yaml`` + ``config/model.yaml``)
+    1. Global base (``config/system.yaml``)
     2. Application overlay (``<app_root>/config/system.yaml``, optional)
     3. Agent YAML overlay
 
@@ -631,18 +629,6 @@ def build_effective_agent_config_snapshot(
     if base_config is None and _INVOCATION_CONFIG.get() is None:
         base = fresh_invocation_config(base)
     llm_config = base.llm.model_copy(deep=True)
-    model_source = (agent_config or {}).get("_model_source_path") or (agent_config or {}).get("_yaml_file_path")
-    if model_source:
-        try:
-            model_root = _resolve_app_root_from_yaml(base.agent_root, Path(str(model_source)))
-        except ValueError:
-            pass  # Programmatic Agents without an Application use project models.
-        else:
-            if model_root != base.agent_root and _HARNESS_MODEL_CONFIG.get() is None:
-                llm_config = base.llm.overlay_from_yaml(model_root / "config" / MODEL_CONFIG_NAME)
-                llm_config = llm_config.patch_from_yaml(
-                    model_root / "config" / LOCAL_MODEL_CONFIG_NAME
-                )
     layers: list[ConfigLayerSnapshot] = []
     layered_builder = LayeredConfigBuilder(
         validate_hook=lambda snapshot, overlay: validate_system_snapshot(snapshot, overlay.name)
@@ -701,14 +687,18 @@ def build_effective_agent_config_snapshot(
                         raise ValueError(
                             "Pinned Agent source requires a captured Application config"
                         )
-                    app_system_yaml = _filter_llm_only_top_level_keys(
-                        (
-                            deepcopy(dict(application_config))
-                            if application_config is not None
-                            else _load_yaml(app_config_path)
-                        ),
-                        source_name=str(app_config_path),
+                    application_document = (
+                        deepcopy(dict(application_config))
+                        if application_config is not None
+                        else _load_yaml(app_config_path)
                     )
+                    app_system_yaml = _filter_llm_only_top_level_keys(
+                        application_document, source_name=str(app_config_path)
+                    )
+                    if _HARNESS_MODEL_CONFIG.get() is None and not agent_config.get("_model_source_path"):
+                        llm_config = LLMConfig.from_directory(
+                            app_config_path.parent, base=base.llm, system=application_document
+                        )
                     app_system_yaml = _reject_application_global_only_keys(
                         app_system_yaml,
                         source_name=str(app_config_path),
@@ -724,6 +714,7 @@ def build_effective_agent_config_snapshot(
                         ConfigLayerSnapshot(
                             name="application_system",
                             data=deepcopy(app_system_yaml),
+                            catalog=public_catalog(application_document),
                             root=agent_layer_root,
                             source_path=(
                                 app_config_path
@@ -732,6 +723,12 @@ def build_effective_agent_config_snapshot(
                             ),
                         )
                     )
+
+    model_source = (agent_config or {}).get("_model_source_path")
+    if model_source and _HARNESS_MODEL_CONFIG.get() is None:
+        model_root = _resolve_app_root_from_yaml(base.agent_root, Path(str(model_source)))
+        if model_root != base.agent_root:
+            llm_config = LLMConfig.from_directory(model_root / "config", base=base.llm)
 
     # --- Agent YAML overlay ---
     if isinstance(agent_config, dict):
@@ -778,47 +775,6 @@ def build_effective_agent_config_snapshot(
         if "default_toolsets" in layer.data:
             merged["_default_toolsets_source"] = layer.name
     return EffectiveAgentConfigSnapshot(values=merged, layers=tuple(layers), llm=llm_config)
-
-
-def rebind_effective_agent_config_snapshot(agent_config: dict[str, Any]) -> EffectiveAgentConfigSnapshot:
-    """Apply trusted invocation bindings to captured configuration sources.
-
-    A prepared definition already has a pinned snapshot. Ordinary construction
-    deliberately reuses it, so mutating raw tools/hooks alone cannot bind host
-    dependencies. Recompile the Agent layer without rereading system or model
-    files, preserving the Application's original source and model snapshot.
-    """
-    pinned = agent_config.get("_effective_agent_config_snapshot")
-    if not isinstance(pinned, EffectiveAgentConfigSnapshot):
-        return build_effective_agent_config_snapshot(agent_config)
-    layers = list(deepcopy(pinned.layers))
-    agent_layer = next((layer for layer in reversed(layers) if layer.name == "agent"), None)
-    if agent_layer is None:
-        raise ValueError("Prepared Agent snapshot is missing its Agent source")
-    overlay = extract_workflow_overlay(agent_config, source_name=str(agent_layer.source_path))
-    replacement = ConfigLayerSnapshot("agent", overlay, agent_layer.root, agent_layer.source_path)
-    layers = [replacement if layer is agent_layer else layer for layer in layers]
-    builder = LayeredConfigBuilder(
-        validate_hook=lambda snapshot, source: validate_system_snapshot(snapshot, source.name)
-    )
-    for layer in layers:
-        builder.apply_mapping(str(layer.source_path), normalize_config_paths(layer.data, layer.root))
-    merged = builder.build()
-    merged.update(RootSettings.model_validate(merged).model_dump(exclude_unset=True))
-    global_root = layers[0].root
-    normalize_tool_access_control_section(merged, global_root)
-    validate_system_snapshot(merged, str(agent_layer.source_path))
-    _validate_review_model_references(merged, pinned.llm, source_name=str(agent_layer.source_path))
-    if agent_config.get("_yaml_file_path"):
-        merged["_yaml_file_path"] = str(agent_config["_yaml_file_path"])
-    for layer in layers:
-        if "default_toolsets" in layer.data:
-            merged["_default_toolsets_source"] = layer.name
-    if "_mcp_settings_snapshot" in pinned.values:
-        if merged.get("mcp_servers") != pinned.values.get("mcp_servers"):
-            raise ValueError("Trusted invocation bindings cannot replace captured MCP sources")
-        merged["_mcp_settings_snapshot"] = deepcopy(pinned.values["_mcp_settings_snapshot"])
-    return EffectiveAgentConfigSnapshot(merged, tuple(layers), deepcopy(pinned.llm))
 
 
 def build_effective_agent_config(

@@ -1,18 +1,23 @@
-# AgentLoom LLM 模型配置 (`model.yaml`) 完整参考
+# AgentLoom 模型配置
 
-> **文档定位**：本文档详细说明 `config/model.yaml` 的**每一个**配置参数。
-> 关于配置文件之间的覆盖关系，请参阅 [配置体系总览](config-overview.md)。
-> 关于全局系统配置，请参阅 [系统配置文档](system_config.md)。
-> 关于 Agent YAML 参数，请参阅 [Agent 配置文档](agent_config.md)。
+在项目或应用 `config/system.yaml` 的 `model` 下声明公共模型。每个模型显式指定协议 `adapter` 和模型名 `model`。[Agent YAML](agent_config.md) 用 `model_type` 选择模型。配置层级见[配置体系总览](config-overview.md)。
 
-`config/model.yaml` 是 AgentLoom 框架的**模型协议、路由与参数配置文件**，控制不同智能体使用的 LLM 模型类型（powerful/fast/summary 或自定义类型）、wire adapter、API 凭据、推理参数和重试策略。
+应用同名模型整条替换项目模型，包括凭据。其他模型和未声明的默认类型继续继承。跨应用 Worker 使用自身所在应用的模型目录。新的执行尝试读取当前配置，运行中的会话沿用已选模型。
 
-> ⚠️ **重要**：LLM 配置是**独立加载**的，不参与 `system.yaml` 的 deep merge 覆盖链。在 `config/system.yaml` 或 `applications/<app>/config/system.yaml` 中出现 `model`/`llm` 会被自动过滤并输出警告。
+私有字段写在同级 Git 忽略的 `config/model.local.yaml`，只覆盖声明的字段。公开 `system.yaml` 拒绝 `api_key`、`extra_headers` 和 Langfuse 密钥。Pi 订阅使用运行时登录。
 
+```yaml
+# config/model.local.yaml
+model:
+  powerful:
+    api_key: "<api-key>"
+  fast:
+    api_key: "<api-key>"
+  summary:
+    api_key: "<api-key>"
+```
 
-框架自动加载项目 `config/model.yaml` 与 Agent 所属应用的 `config/model.yaml`。同名模型整条替换，其他项目模型保留；应用可声明自己的 `model.default_model_type`，未声明则继承项目默认值。跨应用 Worker 按自己的定义目录加载，应用之间不会互相覆盖。项目模型文件可省略，只需有效模型目录包含实际所需类型。新执行或任务重试读取最新配置，一次运行内固定模型；SDK 请求重试及断点恢复兼容规则沿用现有行为。旧 `llm.yaml` 必须迁移。
-
----
+迁移单独的 `model.yaml` 时，公开定义移入 `system.yaml`，私有字段移入 `model.local.yaml`，核对后移除旧文件再运行。只有同目录 `system.yaml` 未定义 `model` 或 `langfuse` 时，才允许单独的旧模型文件。旧 `llm.yaml` 和 `llm.yml` 必须迁移。
 
 ## 目录
 
@@ -32,7 +37,7 @@
 
 ## 快速参考：完整 YAML 结构
 
-以下展示 `config/model.yaml` 的**完整结构**，所有字段及其默认值：
+下列公共模型配置写入 `config/system.yaml` 的 `model` 字段。
 
 ```yaml
 # ============================================
@@ -47,7 +52,6 @@ model:
     adapter: openai_chat
     model: "openai/azure-gpt-5-chat"
     base_url: "https://llm-gateway.example.com/v1"
-    api_key: "your-api-key"
     description: "摘要模型，适合总结和提取"
     temperature: 1.0
     max_tokens: 2048
@@ -59,8 +63,7 @@ model:
   powerful:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-opus-4-5"
-    base_url: "https://llm-gateway-proxy.inner.chj.cloud/llm-gateway"
-    api_key: "your-api-key"
+    base_url: "https://llm-gateway.example.com/v1"
     description: "高质量推理模型，适合复杂分析/代码任务"
     temperature: 0.2
     max_tokens: 8192
@@ -72,7 +75,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-sonnet-4-5"
     base_url: "https://llm-gateway.example.com/v1"
-    api_key: "your-api-key"
     description: "低延迟模型，适合简单任务"
     temperature: 1.0
     max_tokens: 1024
@@ -107,7 +109,7 @@ Agent YAML 中的 model_type（如 model_type: "fast"）
 ValueError
 ```
 
-> ⚠️ **注意**：最终解析出的模型类型必须存在于 `model.yaml`。如果 Agent YAML 明确指定了不存在的 `model_type`，有效默认类型指向不存在的类型，或 Agent 与有效配置都没有提供模型类型，框架都会**直接报错**（`ValueError`）。
+> ⚠️ **注意**：最终解析出的模型类型必须存在于 `system.yaml`。如果 Agent YAML 明确指定了不存在的 `model_type`，有效默认类型指向不存在的类型，或 Agent 与有效配置都没有提供模型类型，框架都会**直接报错**（`ValueError`）。
 
 **示例**：
 
@@ -120,7 +122,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.2
 ```
 
@@ -149,19 +150,16 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 
   fast:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 
   summary:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 ```
 
 ---
@@ -259,9 +257,10 @@ Provider 的 `length`/`max_output_tokens` 截断归类为可重试的
 
 ### 3.4 extra_headers 请求头
 
-`extra_headers` 只作用于当前模型类型。未配置时，HTTP 请求头由底层 SDK 决定。旧版 `system.yaml` 的 `model_request_headers` 配置会被忽略。
+在私有文件中按模型配置 HTTP 请求头。未指定时，由底层 SDK 决定请求头。
 
 ```yaml
+# config/model.local.yaml
 model:
   powerful:
     extra_headers:
@@ -272,11 +271,6 @@ model:
     extra_headers:
       X-Model-Tier: "fast"
 ```
-
-> 也可通过**环境变量**覆盖（JSON 字符串格式）：
-> ```bash
-> POWERFUL_MODEL_EXTRA_HEADERS='{"X-Req-Source":"cli","X-Trace":"debug"}'
-> ```
 
 ### 3.5 context_cache 行为
 
@@ -343,7 +337,7 @@ Agent YAML 通过 `model_type` 字段引用你定义的类型名。
 **示例 1：完全自定义命名**
 
 ```yaml
-# config/model.yaml — 不使用 powerful/fast/summary，完全自定义
+# config/system.yaml — 不使用 powerful/fast/summary，完全自定义
 model:
   default_model_type: "main"
 
@@ -351,14 +345,12 @@ model:
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.2
 
   code_review:                   # ✅ 自定义类型
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.1
     max_tokens: 16384
     timeout: 600
@@ -367,7 +359,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://api.openai.com/v1"
-    api_key: "your-openai-key"
     temperature: 0.3
     max_tokens: 4096
 
@@ -375,20 +366,19 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://api.openai.com/v1"
-    api_key: "your-openai-key"
     temperature: 0.3
 ```
 
 ```yaml
 # Agent YAML — 引用自定义类型
 name: "code_review_agent"
-model_type: "code_review"        # 引用 model.yaml 中定义的 code_review
+model_type: "code_review"        # 引用 system.yaml 中定义的 code_review
 ```
 
 **示例 2：最简配置（只保留一个类型）**
 
 ```yaml
-# config/model.yaml — 所有 Agent 共用一个模型
+# config/system.yaml — 所有 Agent 共用一个模型
 model:
   default_model_type: "default"
 
@@ -396,7 +386,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.3
 ```
 
@@ -418,14 +407,11 @@ model:
     retry_delay: 10.0
     max_retry_delay: 60.0
     context_cache: true
-    extra_headers:
-      X-Model-Tier: "powerful"
 
   fast:
     adapter: openai_chat
     model: "gemini/gemini-3_1-pro-preview"
     base_url: "https://generativelanguage.googleapis.com/v1"
-    api_key: "gemini-key"
     temperature: 1.0
     max_tokens: 1024
     timeout: 60
@@ -434,8 +420,7 @@ model:
   summary:
     adapter: openai_chat
     model: "openai/azure-gpt-5-chat"
-    base_url: "https://portal-k8s-prod.ep.chehejia.com/api/copilot/v3/openai/azure-gpt-5-chat/v1"
-    api_key: "summary-key"
+    base_url: "https://llm-gateway.example.com/v1"
     temperature: 1.0
     max_tokens: 2048
     timeout: 300
@@ -478,27 +463,7 @@ model:
 
 ## 5. langfuse — 可观测性配置（后续支持）
 
-> ⚠️ **当前版本尚未集成 Langfuse 自动追踪功能。** 代码中已预留 `LangfuseSettings` 配置模型，但尚未接入 LiteLLM 的回调链路。`config/model.yaml` 中**不需要**配置 langfuse 段。
-
-后续版本计划集成 Langfuse，届时只需在 `config/model.yaml` 中添加以下配置即可启用：
-
-```yaml
-# 后续版本启用 Langfuse 时的配置方式（当前无效）
-langfuse:
-  enabled: true
-  host: "https://us.cloud.langfuse.com"
-  public_key: "pk-lf-xxxxxxxx"
-  secret_key: "sk-lf-xxxxxxxx"
-```
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `langfuse.enabled` | `bool` | 是否启用追踪 |
-| `langfuse.host` | `str` | Langfuse 服务端点 |
-| `langfuse.public_key` | `str` | 公钥 |
-| `langfuse.secret_key` | `str` | 密钥 |
-
----
+预留的 `langfuse` 配置不会开启自动追踪。如需保存凭据，放在 `config/model.local.yaml`。通过 [Trace 配置](config-overview.md#3-模型与扩展) 选择本次 Run 的记录器。
 
 ## 6. 重试机制详解
 
@@ -667,7 +632,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://api.openai.com/v1"
-    api_key: "sk-your-openai-key"
     temperature: 0.2
     max_tokens: 8192
     timeout: 120
@@ -704,7 +668,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-opus-4-5"
     base_url: "https://your-anthropic-gateway.com"
-    api_key: "anthropic-specific-key"
     requests_per_minute: 30
     temperature: 0.2
     max_tokens: 8192
@@ -713,7 +676,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://api.openai.com/v1"
-    api_key: "openai-specific-key"
     requests_per_minute: 30
     temperature: 0.7
     max_tokens: 1024
@@ -722,7 +684,6 @@ model:
     adapter: openai_chat
     model: "gemini/gemini-1.5-flash"
     base_url: "https://generativelanguage.googleapis.com/v1"
-    api_key: "gemini-specific-key"
     requests_per_minute: 30
     temperature: 0.3
     max_tokens: 2048
@@ -736,20 +697,17 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.2
 
   fast:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.7
 
   summary:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.3
 ```

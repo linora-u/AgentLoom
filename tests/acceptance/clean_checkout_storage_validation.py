@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,10 +29,6 @@ def validate(revision: str) -> dict[str, object]:
             cwd=ROOT,
         )
         try:
-            shutil.copyfile(
-                checkout / "config" / "model.example.yaml",
-                checkout / "config" / "model.yaml",
-            )
             _run(
                 [
                     "uv",

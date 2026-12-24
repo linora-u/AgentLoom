@@ -1,7 +1,7 @@
 """Opt-in real-provider Applications exercising configuration declaration roots.
 
 Every case owns its project, configuration, MCP process and runtime. Model
-credentials are copied into private ignored directories, never into reports.
+credentials stay in memory and never enter reports.
 """
 from __future__ import annotations
 
@@ -46,15 +46,11 @@ def read_task(path: Path, runtime: str) -> str:
     return f"Call {tool} with {argument}={str(path)!r}. Return the verification token from its actual contents."
 
 
-def prepare(case: str, workspace: Path, runtime: str, profile: str, models: Path) -> dict:
+def prepare(case: str, workspace: Path, runtime: str, profile: str) -> dict:
     workspace.mkdir(parents=True, mode=0o700, exist_ok=False)
     app = workspace / "applications/path_check"
     shared = workspace / "applications/shared"
     workflow = app / "workflows/nested/supervisor.yaml"
-    model_data = yaml.safe_load(models.read_text())
-    model_file = workspace / "config/model.yaml"
-    write(model_file, {"model": {profile: model_data["model"][profile]}})
-    model_file.chmod(0o600)
     system: dict[str, Any] = {
         "runtime": {"root_dir": str(workspace / "runtime")},
         "self_learning": {"enabled": False}, "default_toolsets": [],
@@ -216,10 +212,11 @@ def prepare(case: str, workspace: Path, runtime: str, profile: str, models: Path
 
 def run_case(case: str, workspace: Path, runtime: str, profile: str, models: Path) -> None:
     from agentloom.app.runner import execute_app
-    from agentloom.config.config import bind_config, load_project_config
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
     from agentloom.execution.observability import inspect_run
-    proof = prepare(case, workspace, runtime, profile, models)
-    with bind_config(load_project_config(workspace)):
+    proof = prepare(case, workspace, runtime, profile)
+    with bind_config(live_config(workspace, models)):
         if proof.get("reject_before_call"):
             try:
                 execute_app(proof["workflow"], file_logging=True)
@@ -320,7 +317,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--child", choices=CASES)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model-config", type=Path, default=ROOT / "applications/news_agent/config/model.yaml")
+    parser.add_argument("--model-config", type=Path, default=ROOT / "applications/news_agent/config/system.yaml")
     parser.add_argument("--pi-profile", default="codex_luna_news_initial")
     parser.add_argument("--smol-profile", default="deepseek_v4_1")
     parser.add_argument("--runtimes", nargs="+", choices=["pi", "smolagents"], default=["pi", "smolagents"])

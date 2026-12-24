@@ -377,7 +377,9 @@ def _execute_app(
 
         application_root = configuration_root(resolved_path, C.agent_root)
         snapshot = config.get('_effective_agent_config_snapshot')
-        captured_application = next((layer.data for layer in snapshot.layers if layer.name == 'application_system'), {}) if snapshot else {}
+        captured_application = next(
+            ({**layer.data, **layer.catalog} for layer in snapshot.layers if layer.name == "application_system"), {}
+        ) if snapshot else {}
         application_config, _ = _system_settings(get_config(), application_root, captured_application)
 
         checkpoint_config = effective_config.get("checkpoint", {})

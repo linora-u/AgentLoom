@@ -48,9 +48,6 @@ jobs:
       - name: Install the locked Pi SDK
         run: uv run --locked --extra smol --extra code --extra durable loom runtime install pi
 
-      - name: Prepare test LLM config
-        run: cp config/model.example.yaml config/model.yaml
-
       - name: Check public repository contents
         run: python .github/scripts/check_public_tree.py
 

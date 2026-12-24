@@ -27,8 +27,10 @@ from agentloom.config.config import (
     build_effective_agent_config_snapshot,
     load_project_config,
 )
+from agentloom.config.config_validation import ApplicationWorkers
 from agentloom.config.llm_config import LLMConfig
 from agentloom.config.paths import configuration_root, resolve_config_path
+from agentloom.config.system_loader import load_config_mapping
 from agentloom.config.yaml_loader import load_unique_yaml
 from pydantic import ValidationError
 
@@ -546,9 +548,8 @@ def discover_application_definition_files(
 ) -> tuple[DiscoveredAgentDefinition, ...]:
     """Recursively find YAML definitions without following symlinks.
 
-    A definition below any ``worker_agents`` directory is a Worker. Every other
-    definition below ``workflows`` is a Supervisor, including definitions in
-    nested workflow groups.
+    Workers are identified by their Application route or a ``worker_agents``
+    directory. Other workflow groups contain Supervisor definitions.
     """
 
     configured_root = Path(workflows_dir).expanduser()
@@ -558,6 +559,8 @@ def discover_application_definition_files(
     if not root.is_dir():
         return ()
 
+    settings = load_config_mapping(root.parent / "config/system.yaml")
+    workers = ApplicationWorkers.model_validate(settings).execution_policy().workers
     definitions: list[DiscoveredAgentDefinition] = []
     for current, directory_names, file_names in os.walk(root, topdown=True, followlinks=False):
         current_path = Path(current)
@@ -575,8 +578,9 @@ def discover_application_definition_files(
             ):
                 continue
             relative = path.relative_to(root)
+            routed = path.relative_to(root.parent).as_posix() in workers
             role: Literal["supervisor", "worker"] = (
-                "worker" if "worker_agents" in relative.parts[:-1] else "supervisor"
+                "worker" if routed or "worker_agents" in relative.parts[:-1] else "supervisor"
             )
             definitions.append(DiscoveredAgentDefinition(path.resolve(), role))
     return tuple(definitions)
@@ -627,7 +631,7 @@ def read_agent_definition(path: Path, *, cache: AgentDefinitionCache | None = No
 def model_types(project_root: Path) -> tuple[str, dict[str, object]]:
     """Return the catalog used by model selection, without constructing a model."""
     try:
-        return model_catalog(LLMConfig.load_from_yaml(project_root / "config/model.yaml"))
+        return model_catalog(LLMConfig.from_directory(project_root / "config"))
     except (OSError, UnicodeError, yaml.YAMLError, TypeError, ValueError):
         return "", {}
 
@@ -740,6 +744,9 @@ def _walk_definitions(
             if base is not None:
                 try:
                     captured_application_config = application_config
+                    if (application_config is not None and
+                            configuration_root(path, project_root) != configuration_root(source_path, project_root)):
+                        captured_application_config = None
                     if path_is_pinned and captured_application_config is None:
                         if snapshot_session is None:
                             raise ValueError("Pinned Application inspection requires a snapshot session")

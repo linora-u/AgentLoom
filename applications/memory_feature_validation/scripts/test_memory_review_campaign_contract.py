@@ -515,7 +515,7 @@ def test_real_campaign_model_preflight_requires_no_hidden_retries_or_parallel_ca
     ) == ["summary model must not disable thinking"]
 
     example = campaign_runner._safe_model_contract(
-        REPO_ROOT / "config" / "model.example.yaml"
+        REPO_ROOT / "config" / "system.yaml"
     )
     assert campaign_runner._model_contract_issues(example) == []
 
@@ -935,9 +935,9 @@ def test_review_off_cohort_uses_real_global_summary_application_opt_out(
     agent_root = REPO_ROOT / specs[0].agent_root
     workflow = REPO_ROOT / specs[0].workflow
     fixture_llm = config_module.LLMConfig.load_from_yaml(
-        REPO_ROOT / "config" / "model.example.yaml"
+        REPO_ROOT / "config" / "system.yaml"
     )
-    monkeypatch.setattr(config_module, "_load_llm_config", lambda _path: fixture_llm)
+    monkeypatch.setattr(config_module, "_load_llm_config", lambda _path, _system: fixture_llm)
     base = config_module._load_merged_config(config_dir=agent_root / "config")
     monkeypatch.setattr(config_module, "_ACTIVE_CONFIG", base)
     effective = config_module.build_effective_agent_config(
@@ -1004,7 +1004,7 @@ print("NESTED_TOOL_OK")
         [sys.executable, "-I", "-P", "-B", "-c", script],
         cwd=agent_root,
         env=env,
-        input=(REPO_ROOT / "config" / "model.example.yaml").read_bytes(),
+        input=yaml.safe_dump({"model": yaml.safe_load((REPO_ROOT / "config" / "system.yaml").read_text())["model"]}).encode(),
         capture_output=True,
         check=False,
         timeout=30,
