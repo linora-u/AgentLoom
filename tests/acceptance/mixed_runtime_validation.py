@@ -121,6 +121,7 @@ def run_memory(workspace: Path, profile: str, workflow: Path) -> list[dict]:
 
 def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
     from agentloom.app.runner import execute_app
+    from agentloom.execution.observability import inspect_run
     mode, direction = case.split('_', 1)
     workflow = workspace / f'applications/{APP}/workflows/{direction}.yaml'
     definition = yaml.safe_load(workflow.read_text())
@@ -161,9 +162,11 @@ def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
     assert all(token in result.output for token in tokens), 'Missing independently known file token'
     if mode == 'context':
         assert {'read_context_fixture', 'loom_retrieve_context'} <= {row['tool_name'] for row in rows}
-        entries = [json.loads(p.read_text()) for p in (workspace / 'runtime').rglob('ctx_*.json')]
-        assert any(entry.get('tool_name') == 'read_context_fixture' and 'TARGET_RECORD_CORIANDER_5287' in entry['original'] for entry in entries)
-        assert any(row['tool_name'] == 'loom_retrieve_context' and 'CORIANDER_5287' in str(row['output_json']) for row in rows)
+        refs = [json.loads(row['input_json'])['ref'] for row in rows
+                if row['tool_name'] == 'loom_retrieve_context' and 'CORIANDER_5287' in str(row['output_json'])]
+        with inspect_run(result.run) as trace:
+            assert any(trace.reference_metadata(ref)['tool_name'] == 'read_context_fixture'
+                       and 'TARGET_RECORD_CORIANDER_5287' in trace.read_text(ref) for ref in refs)
     else:
         reads = [row for row in rows if row['tool_name'] == native]
         assert len(reads) >= len(tokens)
