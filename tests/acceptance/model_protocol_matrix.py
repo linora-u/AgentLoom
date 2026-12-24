@@ -206,7 +206,7 @@ def _workflow(profile: str) -> dict[str, object]:
         "model_type": profile,
         "runtime_options": {"max_steps": 4, "todo_mode": "off", "smart_summary": False},
         "checkpoint": {"enabled": True, "cleanup_on_success": False},
-        "workflow": (
+        "task": (
             "Use native structured tool calls only. "
             f"First call protocol_matrix_echo with token exactly {TOKEN!r}. "
             "Verify the actual Tool result equals that token. "
