@@ -142,7 +142,7 @@ requires-dist = [
     { name = "sandbox-fusion", specifier = ">=0.1.0" },
     { name = "sentry-sdk", specifier = ">=2.35.1" },
     { name = "shellcheck-py", specifier = ">=0.10.0.1" },
-    { name = "smolagents", extras = ["litellm", "mcp", "openai", "telemetry"], marker = "extra == 'smol'", specifier = "==1.26.0" },
+    { name = "smolagents", extras = ["litellm", "mcp", "openai", "telemetry"], marker = "extra == 'smol'", specifier = "==1.26.1" },
     { name = "snowflake-id", specifier = ">=1.0.2" },
     { name = "tenacity", specifier = ">=9.1.2" },
     { name = "tree-sitter", specifier = ">=0.25.2" },
@@ -3578,7 +3578,7 @@ wheels = [
 
 [[package]]
 name = "smolagents"
-version = "1.26.0"
+version = "1.26.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
@@ -3588,9 +3588,9 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bd/85/3ca67bb57743434ac321821ea54cbdbf0d3dcc8d55f37199709e83141340/smolagents-1.26.0.tar.gz", hash = "sha256:4ec92313265f9cfbcabfc88e192b4bc4505f8475dc5f33dc872062fc567037bd", size = 239034, upload-time = "2026-05-29T05:08:44.732Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/11/fb62fde396d485ee76cbc0bee5337d0a73378e5afe8fc6d84535a9ee33b3/smolagents-1.26.1.tar.gz", hash = "sha256:db2ae460b96d03a5f7aa3c941e8e71aff878c6a02c1bf6543ee444390b5058b3", size = 234979, upload-time = "2026-12-16T19:33:50.369Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/8c/72bd5edc13288e3f27d4d9c1ef65adc0a68c950ee1fc6d3be270e1110f6c/smolagents-1.26.0-py3-none-any.whl", hash = "sha256:70e1cfb1576f782da93190ee31d9bb2659e5ca4bd84fda0c412e1f20498f28b6", size = 161466, upload-time = "2026-05-29T05:08:43.28Z" },
+    { url = "https://files.pythonhosted.org/packages/56/99/06a387f03fa0e0ba04d99e416ad494f07801e02219cf2462404aec87fa01/smolagents-1.26.1-py3-none-any.whl", hash = "sha256:d1f3910cd3d7f12e21e62068eb308c2cf6211c8ad31bfec506cb27957cc5d2a3", size = 156111, upload-time = "2026-12-16T19:33:49.049Z" },
 ]
 
 [package.optional-dependencies]

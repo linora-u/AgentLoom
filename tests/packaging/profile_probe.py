@@ -108,7 +108,7 @@ def identity(profile, code_tools=False):
         assert "openinference-instrumentation-smolagents" not in distributions
         assert importlib.util.find_spec("smolagents") is None
     else:
-        assert importlib.metadata.version("smolagents") == "1.26.0"
+        assert importlib.metadata.version("smolagents") == "1.26.1"
     return {"package_origin": str(origin), "python": sys.version, "profile": profile, "code_tools": code_tools,
             "installed_distributions": sorted(distributions)}
 
