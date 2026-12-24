@@ -23,6 +23,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import yaml
+from agentloom.config.yaml_loader import UniqueKeySafeLoader
 
 _EXCLUDED = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules", ".agentloom", ".pytest_cache", ".ruff_cache", "data", "runtime", "output", "outputs", "results", "logs", "dist"})
 _SECRET_FILES = frozenset({".env", "auth.json", "credentials.json", "id_rsa", "id_ed25519"})
@@ -411,13 +412,32 @@ def snapshot_application(project_root: Path, application_root: Path, destination
             shutil.rmtree(staging)
 
 
+def _check_agent_routes(before: bytes | None, after: bytes | None) -> None:
+    """A driver may expose role paths without granting edits to the rest of system.yaml."""
+    from agentloom.config.config_validation import ApplicationWorkers
+
+    def frozen_fields(content):
+        if not content:
+            raise ValueError("Application system settings cannot be removed")
+        document = yaml.load(content, Loader=UniqueKeySafeLoader)
+        roles = ApplicationWorkers.model_validate(document).agents
+        if not roles:
+            raise ValueError("Application system settings must retain their agents")
+        # Rebuild this mapping so YAML aliases cannot mask changes to other fields.
+        fixed = {name: {"concurrency": role.concurrency} for name, role in roles.items()}
+        return json.dumps({**document, "agents": fixed}, sort_keys=True, ensure_ascii=False)
+
+    if frozen_fields(before) != frozen_fields(after):
+        raise ValueError("Only agents.<role>.path may change in Application system.yaml")
+
+
 def _surface(relative: Path, before: bytes | None, after: bytes | None) -> set[str]:
     parts = relative.parts
     if "skills" in parts:
         return {"skills"}
     if relative.suffix in {".yaml", ".yml"}:
-        old = yaml.safe_load(before) if before else {}
-        new = yaml.safe_load(after) if after else {}
+        old = yaml.load(before, Loader=UniqueKeySafeLoader) if before else {}
+        new = yaml.load(after, Loader=UniqueKeySafeLoader) if after else {}
         if not isinstance(old, dict) or not isinstance(new, dict):
             raise ValueError("Agent and system configuration must be mappings")
         changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
@@ -497,6 +517,8 @@ def derive_candidate(base: CandidateBundle, changes: Mapping[str, str | bytes | 
             before = target.read_bytes() if target.is_file() else None
             after = value if isinstance(value, bytes) else value.encode() if value is not None else None
             registered = base.manifest.get("editable_resources", {}).get(name)
+            if registered == "worker_agents" and relative == Path(base.application) / "config/system.yaml":
+                _check_agent_routes(before, after)
             surfaces = {registered} if registered is not None else _surface(relative, before, after)
             if registered is not None and validate is None:
                 raise ValueError("Driver-declared mutable resources require the registered validator")

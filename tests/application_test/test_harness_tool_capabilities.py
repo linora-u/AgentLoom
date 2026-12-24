@@ -131,3 +131,43 @@ def test_toolset_cannot_install_a_new_python_binding(bundle, tmp_path):
             editable=("tools", "toolsets"),
             validate=lambda *_args: None,
         )
+
+
+@pytest.mark.parametrize("field", ["hooks", "trace"])
+def test_new_workers_cannot_introduce_extension_callbacks(bundle, tmp_path, field):
+    target = {"module": "applications.sample.operations", "function": "not_trusted"}
+    value = {field: {"Stop": [{"id": "added", **target}]} if field == "hooks" else target}
+    with pytest.raises(ValueError, match="fixed|unapproved"):
+        derive_candidate(
+            bundle, {"applications/sample/workflows/new.yaml": yaml.safe_dump(value)},
+            tmp_path / "derived", editable=("worker_agents",), validate=lambda *_: None,
+        )
+
+
+def test_registered_system_grants_only_worker_path_changes(tmp_path):
+    root = tmp_path / "project"
+    app = root / "applications/sample"
+    (app / "config").mkdir(parents=True)
+    path = app / "config/system.yaml"
+    name = path.relative_to(root).as_posix()
+    system = {"model": {"default_model_type": "trusted"},
+              "agents": {"review": {"path": "workflows/check.yaml", "concurrency": 2}}}
+    path.write_text(yaml.safe_dump(system))
+    base = snapshot_application(root, app, tmp_path / "bundles", editable_resources={name: "worker_agents"})
+
+    def derive(value):
+        return derive_candidate(
+            base, {name: yaml.safe_dump(value)}, tmp_path / "derived",
+            editable=("worker_agents",), validate=lambda *_: None,
+        )
+
+    system["agents"]["review"]["path"] = "workflows/new.yaml"
+    assert derive(system).manifest["editable_resources"] == {name: "worker_agents"}
+    changes = [
+        {"model": {"default_model_type": "other"}}, {"hooks": {}}, {"trace": {"backend": "off"}},
+        {"agents": {}}, {"agents": {"review": {"path": "workflows/new.yaml", "concurrency": 3}}},
+        {"agents": {"review": {"path": "../other.yaml", "concurrency": 2}}},
+    ]
+    for change in changes:
+        with pytest.raises(ValueError):
+            derive({**system, **change})
