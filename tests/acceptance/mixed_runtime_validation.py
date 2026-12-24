@@ -78,7 +78,7 @@ def run_memory(workspace: Path, profile: str, workflow: Path) -> list[dict]:
         'checkpoint': {'enabled': False}, 'toolsets': [], 'tools': [{'name': 'read_file'},
         {'name': 'read_release_policy', 'module': f'applications.{APP}.agent_tools.release_policy', 'function': 'read_release_policy'}],
         'description': 'Verify one durable release fact.',
-        'workflow': f'Read {policy} with read_file, then call read_release_policy to verify the export format. Report the exact fact returned by that tool. Do not propose or approve memory yourself.'}
+        'task': f'Read {policy} with read_file, then call read_release_policy to verify the export format. Report the exact fact returned by that tool. Do not propose or approve memory yourself.'}
     write_yaml(workflow, definition)
     first = execute_app(workflow, file_logging=True)
     proofs = [evidence(first, workspace)]
@@ -104,7 +104,7 @@ def run_memory(workspace: Path, profile: str, workflow: Path) -> list[dict]:
     assert {p['root_run_id'] for p in candidate.provenance} == {first.run.run_id}
     policy.unlink()
     definition.update(agent_runtime='pi', tools=[{'name': 'memory'}, {'name': 'session_search'}, {'name': 'loom_retrieve_context'}],
-        workflow='Use memory(action="list", scope="app") and session_search(query="Release export format", scope="current_app"). If a tool returns ContextRef, use loom_retrieve_context to read its original result. State the exact approved release format fact and the prior verified run ID. The source file is no longer available.')
+        task='Use memory(action="list", scope="app") and session_search(query="Release export format", scope="current_app"). If a tool returns ContextRef, use loom_retrieve_context to read its original result. State the exact approved release format fact and the prior verified run ID. The source file is no longer available.')
     write_yaml(workflow, definition)
     second = execute_app(workflow, file_logging=True)
     proofs.append(evidence(second, workspace))
@@ -121,6 +121,7 @@ def run_memory(workspace: Path, profile: str, workflow: Path) -> list[dict]:
 
 def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
     from agentloom.app.runner import execute_app
+    from agentloom.execution.observability import inspect_run
     mode, direction = case.split('_', 1)
     workflow = workspace / f'applications/{APP}/workflows/{direction}.yaml'
     definition = yaml.safe_load(workflow.read_text())
@@ -135,12 +136,12 @@ def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
         tokens = ['MIXED-ALPHA-8149', 'MIXED-BETA-3952', 'MIXED-REPEAT-6471']
         for name, token in zip(['left', 'right', 'repeat'], tokens, strict=True):
             (workspace / f'{name}.txt').write_text(f'Verification token: {token}\n')
-        definition['workflow'] = ('First issue two inspect_note calls in one parallel batch: {"query":"left.txt"} and {"query":"right.txt"}. '
+        definition['task'] = ('First issue two inspect_note calls in one parallel batch: {"query":"left.txt"} and {"query":"right.txt"}. '
             'These are two different files; preserve each query exactly. After both finish, call inspect_note({"query":"repeat.txt"}) separately. '
             'Report all three actual file tokens. Check the call arguments cover all three requested files before finishing; read any missing file.')
     elif mode == 'goal':
         definition['goal'] = True
-        definition['workflow'] += ' After receiving the verified token, call get_goal and complete the root Goal with update_goal(status="complete", evidence=<actual Worker result>); then deliver the token.'
+        definition['task'] += ' After receiving the verified token, call get_goal and complete the root Goal with update_goal(status="complete", evidence=<actual Worker result>); then deliver the token.'
     elif mode == 'context':
         tokens = ['CORIANDER_5287']
         source = fixtures / 'release_catalog.py'
@@ -150,9 +151,9 @@ def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
             'module': 'tests.application_test.mixed_runtime_support',
             'function': 'read_context_fixture',
         }]
-        worker['workflow'] = 'Call read_context_fixture(file_path=query). Return the exact ContextRef identifier from its result, without retrieving it yourself.'
+        worker['task'] = 'Call read_context_fixture(file_path=query). Return the exact ContextRef identifier from its result, without retrieving it yourself.'
         definition['tools'] = [{'name': 'loom_retrieve_context'}]
-        definition['workflow'] = (f'Call inspect_note(query="{source}"). Using the Worker ContextRef, call loom_retrieve_context(ref=<actual ref>, query="TARGET_RECORD", limit=3). Report the function name returned by retrieval.')
+        definition['task'] = (f'Call inspect_note(query="{source}"). Using the Worker ContextRef, call loom_retrieve_context(ref=<actual ref>, query="TARGET_RECORD", limit=3). Report the function name returned by retrieval.')
     write_yaml(worker_path, worker)
     write_yaml(workflow, definition)
     result = execute_app(workflow, file_logging=True)
@@ -161,9 +162,11 @@ def run_mixed(case: str, workspace: Path, profile: str) -> list[dict]:
     assert all(token in result.output for token in tokens), 'Missing independently known file token'
     if mode == 'context':
         assert {'read_context_fixture', 'loom_retrieve_context'} <= {row['tool_name'] for row in rows}
-        entries = [json.loads(p.read_text()) for p in (workspace / 'runtime').rglob('ctx_*.json')]
-        assert any(entry.get('tool_name') == 'read_context_fixture' and 'TARGET_RECORD_CORIANDER_5287' in entry['original'] for entry in entries)
-        assert any(row['tool_name'] == 'loom_retrieve_context' and 'CORIANDER_5287' in str(row['output_json']) for row in rows)
+        refs = [json.loads(row['input_json'])['ref'] for row in rows
+                if row['tool_name'] == 'loom_retrieve_context' and 'CORIANDER_5287' in str(row['output_json'])]
+        with inspect_run(result.run) as trace:
+            assert any(trace.reference_metadata(ref)['tool_name'] == 'read_context_fixture'
+                       and 'TARGET_RECORD_CORIANDER_5287' in trace.read_text(ref) for ref in refs)
     else:
         reads = [row for row in rows if row['tool_name'] == native]
         assert len(reads) >= len(tokens)

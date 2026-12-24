@@ -9,7 +9,9 @@ An explicit `UV_PYTHON` overrides this selection. Choose a runtime profile:
   Pi additionally requires Node.js **22.19 or newer** and npm. Environment proxy
   mode requires **22.21+ on the 22.x line, or 24+**. Release validation and CI use
   **22.21.0**.
-- `smol` adds the pinned **smolagents 1.26.0** runtime and its instrumentation.
+- `smol` adds the pinned **smolagents 1.26.1** runtime and its instrumentation.
+  Resume unfinished 1.26.0 Runs with 1.26.0 before upgrading. Checkpoints
+  require the same runtime and version that created them.
   The existing `./install` source installer selects `smol` plus `code`, preserving
   its original default Agent and professional-tool environment.
 - `code` adds optional AST, outline and LSP dependencies, independently of the

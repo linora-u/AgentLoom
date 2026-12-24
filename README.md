@@ -5,11 +5,11 @@ English | <a href="docs/cn/README.md">简体中文</a>
 <h1 align="center">AgentLoom</h1>
 
 <p align="center">
-  <strong>Build and run multi-agent applications from YAML.</strong>
+  <strong>Mix smolagents and Pi in one multi-agent workflow.</strong>
 </p>
 
 <p align="center">
-  Typed Workers, permissioned edits, resumable Runs, explicit Goal completion, and review-gated memory share one runtime truth.
+  Choose the runtime for each Supervisor and Worker in YAML. Switch one Agent or use the same runtime throughout.
 </p>
 
 <p align="center">
@@ -18,12 +18,27 @@ English | <a href="docs/cn/README.md">简体中文</a>
   <img alt="version 1.0.1" src="https://img.shields.io/badge/version-1.0.1-007EC6">
 </p>
 
-AgentLoom treats a multi-agent system as an **Application with an execution
-contract**. YAML defines the Supervisor, typed Workers, models, tools, Skills,
-Hooks, permissions, and runtime policy. Run Applications through the CLI or
-Python API and inspect structured execution evidence.
+AgentLoom coordinates Agents while each runtime controls its own execution
+loop. Define Worker interfaces and permissions in YAML, then use the CLI or
+Python API to run the Application and inspect checkpoints and audit records.
 
 ## Why AgentLoom
+
+### Switch runtimes per Agent
+
+Set `agent_runtime: smolagents` or `agent_runtime: pi` in each Agent's YAML.
+One Supervisor can call Workers from both runtimes in the same Run. These
+examples use the same Worker interface, `inspect_note(query)`, in both directions.
+
+| Supervisor YAML | Worker YAML | Tool the Worker uses |
+|---|---|---|
+| [smolagents](applications/mixed_runtime_validation/workflows/smol_to_pi.yaml) | [Pi](applications/mixed_runtime_validation/workflows/worker_agents/pi_reader.yaml) | `read` |
+| [Pi](applications/mixed_runtime_validation/workflows/pi_to_smol.yaml) | [smolagents](applications/mixed_runtime_validation/workflows/worker_agents/smol_reader.yaml) | `read_file` |
+
+[`model_type`](docs/en/llm_config.md) selects a model profile separately. Its `adapter` selects the wire
+protocol, such as OpenAI Responses. When switching an Agent for a new Run,
+check that its model profile, tools, and `runtime_options` suit the selected
+runtime. A checkpoint resumes on its original runtime and version.
 
 ### Workers become typed tools
 
@@ -87,11 +102,17 @@ agentloom --help
 loom --help
 ```
 
-The source installer defaults to `smol` plus professional `code` tools. For Pi
-without smol, use `./install --runtime pi` with Node 22.19+ and npm available;
-it automatically downloads the pinned SDK and builds AgentLoom's bridge. See
-[runtime installation profiles](docs/en/runtime_installation.md) for locked
-checkout/release commands and clean Application verification.
+The default installation includes smolagents and the professional code tools.
+**To use both runtimes**, keep that installation and add the Pi SDK with
+Node.js 22.19+ and npm available.
+
+```bash
+loom runtime install pi
+```
+
+For Pi alone, use `./install --runtime pi`. See the
+[installation profiles](docs/en/runtime_installation.md) for Node.js proxy
+requirements and locked installation commands.
 
 Create the local model configuration:
 
@@ -99,24 +120,38 @@ Create the local model configuration:
 cp config/model.example.yaml config/model.yaml
 ```
 
+Edit the model profiles in the copied file. Keep the `summary` profile used
+by the default review settings. Here is an example of the two Agent profiles.
+
 ```yaml
 model:
   default_model_type: powerful
   powerful:
+    adapter: openai_chat
     model: "openai/<model-id>"
     api_key: "<api-key>"
     base_url: "https://<openai-compatible-endpoint>"  # optional for OpenAI
-    tool_choice: "auto"
   fast:
+    adapter: openai_chat
     model: "openai/<fast-model-id>"
     api_key: "<api-key>"
     base_url: "https://<openai-compatible-endpoint>"
-    tool_choice: "auto"
 ```
 
 `config/model.yaml` is ignored by Git and provides the project's model catalog.
 Applications can also define their own catalog in `config/model.yaml` under the
 Application directory. Select models in the Agent YAML with `model_type`.
+
+### Try both directions
+
+With both runtimes installed and a default model that supports structured
+tool calls, run the [mixed examples](applications/mixed_runtime_validation/).
+Both should return `MIXED-ALPHA-8149` from the same file.
+
+```bash
+loom run applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+loom run applications/mixed_runtime_validation/workflows/pi_to_smol.yaml
+```
 
 ## Define an Application
 
@@ -135,13 +170,12 @@ applications/release_review/
 └── sysprompt/                  # optional prompt templates
 ```
 
-Backend-specific execution settings belong only in `runtime_options`. Historical top-level smol fields are silently ignored without conversion or rejection.
-
-A Supervisor references Worker definitions:
+In this example a Pi Supervisor delegates API review to a smolagents Worker.
+Each Agent declares its own `runtime_options`.
 
 ```yaml
 name: "release_review"
-agent_runtime: "smolagents"
+agent_runtime: "pi"
 description: "Review an API release and its test evidence."
 model_type: "powerful"
 
@@ -200,10 +234,10 @@ runtime_options:
   max_steps: 8
 ```
 
-Run the Supervisor directly:
+After defining both Workers, run the Supervisor with both runtimes installed.
 
 ```bash
-uv run --locked --extra smol --extra code loom run applications/release_review/workflows/release_review_agent.yaml
+loom run applications/release_review/workflows/release_review_agent.yaml
 ```
 
 Or ask a Skill-aware coding assistant to read
@@ -318,11 +352,16 @@ Framework source lives directly in `src/app/`, `src/execution/`,
 `src/integrations/`, and the other responsibility modules. Installation maps `src/`
 to the Python package name `agentloom`: the import above loads
 `src/app/runner.py`. There is no extra `agentloom` source directory.
-Use `uv sync --managed-python --locked --all-groups --extra smol --extra code` to install the checkout before
-calling Python APIs. The old `src.*` imports and module commands are removed;
-supported commands are `agentloom`, `loom`, and `python -m agentloom`. See the
-[architecture and migration map](docs/specs/architecture-migration-inventory.md)
-for module ownership and migration details.
+To run the mixed example from a development checkout, install both runtimes
+in the same environment before calling Python APIs.
+
+```bash
+uv sync --managed-python --locked --all-groups --extra smol --extra code
+.venv/bin/loom runtime install pi
+```
+
+Use `agentloom`, `loom`, or `python -m agentloom`. The old `src.*` imports and
+module commands have been removed.
 
 Post-allocation failures carry the same receipt; preflight rejection emits
 `run.rejected` before storage exists. See

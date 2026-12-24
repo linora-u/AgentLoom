@@ -206,7 +206,7 @@ def _workflow(profile: str) -> dict[str, object]:
         "model_type": profile,
         "runtime_options": {"max_steps": 4, "todo_mode": "off", "smart_summary": False},
         "checkpoint": {"enabled": True, "cleanup_on_success": False},
-        "workflow": (
+        "task": (
             "Use native structured tool calls only. "
             f"First call protocol_matrix_echo with token exactly {TOKEN!r}. "
             "Verify the actual Tool result equals that token. "
@@ -378,7 +378,10 @@ def run_case(case: MatrixCase, workspace: Path) -> dict[str, object]:
         yaml.safe_dump(_workflow(case.profile), allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
-    C.raw.setdefault("runtime", {})["root_dir"] = str(workspace / "runtime")
+    runtime = C.raw.setdefault("runtime", {})
+    runtime["root_dir"] = str(workspace / "runtime")
+    # The task event audit checked below is persisted only with full tracing.
+    runtime.setdefault("trace", {})["mode"] = "full"
     C.raw.setdefault("checkpoint", {}).update(
         {"enabled": True, "cleanup_on_success": False}
     )
