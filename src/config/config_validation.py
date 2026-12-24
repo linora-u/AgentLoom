@@ -378,6 +378,22 @@ class WorkerConcurrencySettings(BaseModel):
     concurrency: int = Field(default=1, gt=0, strict=True)
 
 
+class ExtensionTarget(BaseModel):
+    """An explicit import reference. Validation must never execute extension code."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    module: str
+    function: str
+
+    @field_validator("module", "function")
+    @classmethod
+    def _identifier(cls, value: str, info: ValidationInfo) -> str:
+        parts = value.split(".") if info.field_name == "module" else [value]
+        if not all(part.isidentifier() for part in parts):
+            raise ValueError(f"Invalid Python {info.field_name} name")
+        return value
+
+
 class AgentRoleSettings(BaseModel):
     """A named Application Worker and its queue capacity."""
 

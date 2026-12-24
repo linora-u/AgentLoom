@@ -89,10 +89,14 @@ def configuration_projection(snapshot: EffectiveAgentConfigSnapshot, root: Path)
     if any("hooks" in layer.data for layer in snapshot.layers):
         values["hooks"] = {}
     for handler in plan.handlers:
-        spec = handler.shell_spec
+        spec = handler.spec
         if spec is None:
             continue
-        entry = {"id": spec.hook_id, "matcher": spec.matcher, "timeout": spec.timeout}
+        entry = {"id": spec.hook_id, "matcher": spec.matcher}
+        if handler.python_spec is not None:
+            entry.update(spec.target_fields())
+        else:
+            entry["timeout"] = spec.timeout
         values["hooks"].setdefault(spec.event.value, []).append(entry)
         hook_plan.append(
             {

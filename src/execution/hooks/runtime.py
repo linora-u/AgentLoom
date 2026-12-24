@@ -6,10 +6,11 @@ import inspect
 import json
 import os
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
+from types import MappingProxyType
 from typing import Any
 
 from agentloom.execution.logging import get_logger
@@ -144,12 +145,33 @@ class HookPlan:
             for handler in self.handlers
             if handler.event is event
             and any(
-                handler.shell_spec.matches(name)
-                if handler.shell_spec is not None
+                handler.spec.matches(name)
+                if handler.spec is not None
                 else matches_pattern(name, handler.pattern)
                 for name in (tool_name, *tool_aliases)
             )
         )
+
+
+def _bind_python_hook(handler: HookHandler) -> HookHandler:
+    if handler.python_spec is None:
+        return handler
+    from agentloom.app.imports import load_function
+
+    target = handler.python_spec.target
+    callback = load_function(target.module, target.function)
+    try:
+        signature = inspect.signature(callback)
+        if (inspect.iscoroutinefunction(callback) or inspect.isgeneratorfunction(callback)
+                or inspect.isasyncgenfunction(callback)):
+            raise TypeError("Expected a synchronous function")
+        if "context" in signature.parameters:
+            signature.bind(context=None)
+        else:
+            signature.bind(None)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"{handler.source} must accept one HookContext synchronously") from exc
+    return replace(handler, callback=callback)
 
 
 class HookRun:
@@ -165,10 +187,15 @@ class HookRun:
         parent: HookRun | None = None,
         agent_config: dict[str, Any] | None = None,
         project_root: str | None = None,
+        bindings: Mapping[str, Any] | None = None,
     ) -> None:
         if not local_run_id or not root_run_id:
             raise ValueError("HookRun requires local_run_id and root_run_id")
-        self.plan = plan
+        self.plan = (
+            HookPlan((_bind_python_hook(entry) for entry in plan.handlers), fingerprint=plan.fingerprint)
+            if any(entry.python_spec is not None for entry in plan.handlers) else plan
+        )
+        self._bindings = MappingProxyType(dict(bindings or {}))
         self.local_run_id = local_run_id
         self.root_run_id = root_run_id
         self.parent = parent
@@ -350,6 +377,8 @@ class HookRun:
 
     @staticmethod
     def _invoke(handler: HookHandler, context: HookContext) -> HookResult | None:
+        if handler.callback is None:
+            raise TypeError(f"Hook {handler.source!r} was not bound")
         signature = inspect.signature(handler.callback)
         if "context" in signature.parameters:
             return handler.callback(context=context)  # type: ignore[call-arg]
@@ -427,6 +456,7 @@ class HookRun:
                 agent_config=deepcopy(self.agent_config),
                 runtime_agent_path=runtime_agent_path,
                 project_root=self.project_root,
+                bindings=self._bindings if handler.python_spec is not None else {},
                 **_runtime_workspace_fields(runtime_agent_path),
             )
             started = time.monotonic()
