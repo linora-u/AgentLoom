@@ -36,27 +36,27 @@ def _available_types_text(models: dict[str, Any]) -> str:
 
 def _missing_default_model_type_error(models: dict[str, Any]) -> str:
     return (
-        "No model_type was provided and config/model.yaml does not set "
+        "No model_type was provided and config/system.yaml does not set "
         "`model.default_model_type`; the model call was not started. "
         "Fix: add `model_type: <type>` to the Agent YAML, or set "
-        "`model.default_model_type: <type>` in config/model.yaml. "
+        "`model.default_model_type: <type>` in config/system.yaml. "
         f"Available model types: {_available_types_text(models)}."
     )
 
 
 def _unknown_model_type_error(model_type: Any, models: dict[str, Any]) -> str:
     return (
-        f"Model type '{model_type}' is not defined in config/model.yaml; "
+        f"Model type '{model_type}' is not defined in config/system.yaml; "
         "the model call was not started. "
         f"Available model types: {_available_types_text(models)}. "
         "Fix: set Agent YAML `model_type` to one of the available types, "
-        f"or add `model.{model_type}.model: <provider/model>` in config/model.yaml."
+        f"or add `model.{model_type}.model: <provider/model>` in config/system.yaml."
     )
 
 
 def _missing_default_target_error(default_type: str, models: dict[str, Any]) -> str:
     return (
-        f"config/model.yaml sets `model.default_model_type: {default_type}`, "
+        f"config/system.yaml sets `model.default_model_type: {default_type}`, "
         "but that model type is not defined; the model call was not started. "
         f"Available model types: {_available_types_text(models)}. "
         f"Fix: change `model.default_model_type` to an available type, "
@@ -220,11 +220,11 @@ class LLMConfig(BaseModel):
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> LLMConfig:
         if not isinstance(raw, dict):
-            raise ValueError("model.yaml must be a mapping")
+            raise ValueError("Model configuration must be a mapping")
         langfuse_raw = raw.get("langfuse", {})
         model_raw = raw.get("model", {})
         if not isinstance(model_raw, dict) or not isinstance(langfuse_raw, dict):
-            raise ValueError("model.yaml model and langfuse sections must be mappings")
+            raise ValueError("The model and langfuse sections must be mappings")
         default_type = model_raw.get("default_model_type", "")
 
         # Build models dict
@@ -263,7 +263,7 @@ class LLMConfig(BaseModel):
             model_id = v.get("model", "")
             if not model_id:
                 raise ValueError(
-                    f"Model type '{k}' in model.yaml is missing required 'model' field. "
+                    f"Model type '{k}' in the model catalog is missing required 'model' field. "
                     f"Each model type must specify a LiteLLM model ID "
                     f"(e.g., 'openai/gpt-4o', 'anthropic/claude-3-5-sonnet')."
                 )
@@ -271,12 +271,12 @@ class LLMConfig(BaseModel):
             adapter = v.get("adapter")
             if adapter is None:
                 raise ValueError(
-                    f"Model type '{k}' in model.yaml is missing required 'adapter' field. "
+                    f"Model type '{k}' in the model catalog is missing required 'adapter' field. "
                     f"Choose one of: {', '.join(MODEL_ADAPTERS)}."
                 )
             if adapter not in MODEL_ADAPTERS:
                 raise ValueError(
-                    f"Model type '{k}' in model.yaml has unsupported adapter {adapter!r}. "
+                    f"Model type '{k}' in the model catalog has unsupported adapter {adapter!r}. "
                     f"Choose one of: {', '.join(MODEL_ADAPTERS)}."
                 )
 
@@ -284,7 +284,7 @@ class LLMConfig(BaseModel):
                 raise ValueError(
                     f"Model type '{k}' uses removed field 'supports_native_tool_calls'. "
                     "AgentLoom now always sends structured tool schemas when tools are available; "
-                    "remove this field from config/model.yaml."
+                    "remove this field from config/system.yaml."
                 )
 
             # Collect extra keys not in the known fields list.
@@ -367,7 +367,10 @@ class LLMConfig(BaseModel):
         """Patch fields of named profiles without copying public model settings."""
         if not path.exists() and not path.is_symlink():
             return self.model_copy(deep=True)
-        raw = load_config_mapping(path, require_exists=True)
+        return self.patch(load_config_mapping(path, require_exists=True), path=path)
+
+    def patch(self, raw: dict[str, Any], *, path: Path) -> LLMConfig:
+        """Apply field-level overrides with the same budget validation as local YAML."""
         if not raw or set(raw) - {"model", "langfuse"}:
             raise ValueError(f"{path.name} must contain only a model mapping or langfuse credentials")
         changes = {}
@@ -411,7 +414,7 @@ class LLMConfig(BaseModel):
         if runtime_id != "smolagents" or not options.get("smart_summary", True):
             return
         if "summary" not in self.models:
-            raise ValueError("Model type 'summary' is required in model.yaml when smolagents smart_summary is enabled")
+            raise ValueError("Model type 'summary' is required in the model catalog when smolagents smart_summary is enabled")
         if self.models["summary"].adapter in {"openai_codex_responses", "openai_chatgpt_responses"}:
             raise ValueError("smolagents summary model requires a Python model adapter; Codex and ChatGPT adapters require Pi")
 

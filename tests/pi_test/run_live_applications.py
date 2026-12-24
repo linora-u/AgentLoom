@@ -1,4 +1,4 @@
-"""Opt-in live acceptance. Creates isolated real YAML Applications using private model.yaml.
+"""Opt-in live acceptance. Creates isolated real YAML Applications with in-memory credentials.
 
 Run with this worktree's Python. Reports contain receipts and answers, never model settings.
 Each case has a process deadline and its own project/config/runtime directory.
@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -18,6 +17,7 @@ import time
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agentloom.runtimes.pi.metadata import SDK_VERSION
 
 PROFILES = ["powerful", "powerful2", "powerful3", "powerful4",
@@ -30,10 +30,11 @@ TASKS = [
 ]
 
 
-def child(root: Path, output: Path):
+def child(root: Path, output: Path, source: Path):
     from agentloom.app.runner import execute_app
-    from agentloom.config.config import bind_config, load_project_config
-    with bind_config(load_project_config(root)):
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
+    with bind_config(live_config(root, source)):
         result = execute_app(root / "applications/live/workflows/root.yaml", file_logging=False)
     output.write_text(json.dumps({"output": result.output, "application_id": result.run.application_id,
         "task_id": result.run.task_id, "run_id": result.run.run_id, "run_dir": str(result.run.run_dir),
@@ -51,8 +52,6 @@ def campaign(destination: Path, source: Path, limit: int):
         case = f"{profile}-{kind}"
         root = destination / case
         (root / "config").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, root / "config/model.yaml")
-        (root / "config/model.yaml").chmod(0o600)
         (root / "config/system.yaml").write_text("checkpoint: {enabled: false}\nself_learning: {enabled: false}\ndefault_toolsets: []\n")
         app = root / "applications/live/workflows/root.yaml"
         app.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +60,7 @@ def campaign(destination: Path, source: Path, limit: int):
         receipt = root / "result.json"
         started = time.monotonic()
         with (root / "execution.log").open("w") as log:
-            process = subprocess.Popen([python, script, "--child", str(root), "--output", str(receipt)],
+            process = subprocess.Popen([python, script, "--child", str(root), "--output", str(receipt), "--llm", str(source)],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             timed_out = False
             try:
@@ -100,10 +99,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--child", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--llm", type=Path, default=Path("config/model.yaml"))
+    parser.add_argument("--llm", type=Path, default=Path("config/system.yaml"))
     parser.add_argument("--limit", type=int, default=32)
     args = parser.parse_args()
     if args.child:
-        child(args.child, args.output)
+        child(args.child, args.output, args.llm)
     else:
         sys.exit(0 if campaign(args.output.resolve(), args.llm.resolve(), args.limit) else 1)

@@ -2,13 +2,11 @@
 
 Run with PYTHONPATH=. python -m tests.application_test.run_native_read_live
 --out /private/new/directory --profiles powerful,powerful2 --repetitions 2.
-Copies private credentials only into the requested private evidence directory.
+Private credentials stay in memory.
 """
 
 import argparse
 import json
-import os
-import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -17,7 +15,8 @@ from pathlib import Path
 import yaml
 from agentloom.integrations.litellm.model_binding import ModelProfileOverlay, resolve_litellm_model_turn_binding
 from agentloom.app.runner import execute_app
-from agentloom.config.config import bind_config, load_project_config
+from agentloom.config.config import bind_config
+from tests.acceptance.live_config import live_config
 
 from tests.application_test.native_read_support import (
     SCENARIOS,
@@ -39,13 +38,7 @@ def main():
     root.mkdir(parents=True, mode=0o700, exist_ok=False)
     config = root / "config"
     config.mkdir(mode=0o700)
-    shutil.copyfile("config/model.yaml", config / "model.yaml")
-    os.chmod(config / "model.yaml", 0o600)
-    private = yaml.safe_load((config / "model.yaml").read_text())
     profiles = args.profiles.split(",")
-    for profile in profiles:
-        private["model"][profile].update(timeout=60, num_retries=0, max_tokens=2048, max_output_tokens=2048)
-    (config / "model.yaml").write_text(yaml.safe_dump(private))
     (config / "system.yaml").write_text(
         yaml.safe_dump(
             {
@@ -70,7 +63,7 @@ def main():
             workflow, marker = write_application(root, name, profile, "allowed", smol=True)
             cases.append((name, profile, "allowed", workflow, marker, True))
     observations = {}
-    configuration = load_project_config(root)
+    configuration = live_config(root, limited_profiles=tuple(profiles))
 
     def factory(definition):
         return resolve_litellm_model_turn_binding(

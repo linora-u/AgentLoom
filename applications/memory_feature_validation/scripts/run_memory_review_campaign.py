@@ -48,6 +48,7 @@ from applications.memory_feature_validation.scripts.memory_review_campaign_capsu
     _trusted_git,
     active_capsule_bootstrap_issues,
     build_capsule_descriptor,
+    campaign_model_bytes,
     capsule_descriptor_issues,
     capsule_is_active,
     guarded_runtime_command,
@@ -365,10 +366,11 @@ def _safe_model_contract(
     *,
     config_bytes: bytes | None = None,
 ) -> dict[str, Any]:
-    path = path or (REPO_ROOT / "config" / "model.yaml")
     if config_bytes is None and capsule_is_active():
         config_bytes = _ACTIVE_MODEL_CONFIG_BYTES
-    if not path.exists() and config_bytes is None:
+    elif config_bytes is None and path is None:
+        config_bytes = campaign_model_bytes(REPO_ROOT)
+    if config_bytes is None and (path is None or not path.exists()):
         safe = {
             "configured": False,
             "requested_type": "summary",
@@ -398,6 +400,7 @@ def _safe_model_contract(
     model = payload.get("model") if isinstance(payload, dict) else {}
     summary = model.get("summary") if isinstance(model, dict) else {}
     summary = summary if isinstance(summary, dict) else {}
+    summary = {**(summary.get("extra_completion_params") or {}), **summary}
     extra_body = summary.get("extra_body")
     extra_body = extra_body if isinstance(extra_body, dict) else {}
     thinking = extra_body.get("thinking")

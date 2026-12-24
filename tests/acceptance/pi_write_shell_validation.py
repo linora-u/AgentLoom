@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 
@@ -157,7 +156,6 @@ def child(case, workspace, profile):
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip())
     dump(workspace / 'attempt.json', {'case': case, 'profile': profile, 'revision': revision, 'dirty': dirty, 'started_at': datetime.now(UTC).isoformat()})
     config = workspace / 'config'; config.mkdir(mode=0o700)
-    shutil.copyfile(ROOT / 'config/model.yaml', config / 'model.yaml'); (config / 'model.yaml').chmod(0o600)
     system = {'runtime': {'root_dir': str(workspace / 'runtime')}, 'checkpoint': {'enabled': False},
               'logging': {'console_enabled': False}, 'self_learning': {'enabled': False}, 'default_toolsets': []}
     definition = {'name': f'pi_{case}', 'agent_runtime': 'pi', 'model_type': profile, 'toolsets': []}
@@ -167,10 +165,11 @@ def child(case, workspace, profile):
     app.write_text(yaml.safe_dump(definition))
     from agentloom.app.runner import execute_app
     from agentloom.app.run import ApplicationRunError
-    from agentloom.config.config import bind_config, load_project_config
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
     failed = False
     result = None
-    with bind_config(load_project_config(workspace)):
+    with bind_config(live_config(workspace)):
         try: result = execute_app(app, file_logging=True)
         except ApplicationRunError:
             failed = True

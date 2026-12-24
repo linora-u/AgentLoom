@@ -109,7 +109,7 @@ def _validate_review_model_references(
         if model_type and model_type not in configured:
             raise ValueError(
                 f"self_learning.review.{scope}.review_model '{model_type}' in "
-                f"{source_name} is not configured in config/model.yaml."
+                f"{source_name} is not configured in config/system.yaml."
             )
 
 

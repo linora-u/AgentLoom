@@ -195,14 +195,13 @@ def child(case: str, workspace: Path, profile: str) -> None:
     shutil.copytree(ROOT / f'applications/{APP}', workspace / f'applications/{APP}')
     config = workspace / 'config'
     config.mkdir(mode=0o700)
-    shutil.copyfile(ROOT / 'config/model.yaml', config / 'model.yaml')
-    (config / 'model.yaml').chmod(0o600)
     write_yaml(config / 'system.yaml', {'runtime': {'root_dir': str(workspace / 'runtime')},
         'self_learning': review_settings(profile), 'default_toolsets': [], 'checkpoint': {'enabled': False},
         'logging': {'console_enabled': False},
         'context_engine': {'min_chars': 1000, 'preview_max_chars': 300}})
-    from agentloom.config.config import bind_config, load_project_config
-    with bind_config(load_project_config(workspace)):
+    from agentloom.config.config import bind_config
+    from tests.acceptance.live_config import live_config
+    with bind_config(live_config(workspace)):
         proofs = (run_memory(workspace, profile, workspace / f'applications/{APP}/workflows/memory.yaml')
                   if case == 'memory_handoff' else run_mixed(case, workspace, profile))
     dump(workspace / 'report.json', {**attempt, 'status': 'passed', 'provider': 'real', 'runs': proofs})
