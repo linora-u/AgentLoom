@@ -5,11 +5,11 @@
 <h1 align="center">AgentLoom</h1>
 
 <p align="center">
-  <strong>用 YAML 构建和运行多 Agent 应用。</strong>
+  <strong>在同一个多 Agent 工作流中混用 smolagents 和 Pi。</strong>
 </p>
 
 <p align="center">
-  类型化 Worker、权限确认、断点恢复、Goal 显式完成和经审核的记忆，都以同一套运行时权威状态为准。
+  在 YAML 中为每个 Supervisor 和 Worker 选择运行时。可以单独切换一个 Agent，也可以让所有 Agent 使用同一种运行时。
 </p>
 
 <p align="center">
@@ -18,11 +18,25 @@
   <img alt="version 1.0.1" src="https://img.shields.io/badge/version-1.0.1-007EC6">
 </p>
 
-AgentLoom 把多 Agent 系统当成一个**有执行契约的 Application**。YAML 定义
-Supervisor、类型化 Worker、模型、Tool、Skill、Hook、权限和 Runtime 策略。
-通过 CLI 或 Python API 执行 Application，并读取结构化运行证据。
+AgentLoom 负责协调各个 Agent，每种运行时保留自己的执行循环。在 YAML 中定义
+Worker 接口和权限后，即可通过 CLI 或 Python API 运行应用，查看检查点和审计记录。
 
 ## 核心价值
+
+### 按 Agent 切换运行时
+
+在每个 Agent 的 YAML 中设置 `agent_runtime: smolagents` 或 `agent_runtime: pi`。
+同一个 Supervisor 可以在一次运行中调用两种运行时的 Worker。下面两个示例交换了
+Supervisor 和 Worker 的运行时，Worker 提供的接口始终是 `inspect_note(query)`。
+
+| Supervisor 配置 | Worker 配置 | Worker 使用的工具 |
+|---|---|---|
+| [smolagents](../../applications/mixed_runtime_validation/workflows/smol_to_pi.yaml) | [Pi](../../applications/mixed_runtime_validation/workflows/worker_agents/pi_reader.yaml) | `read` |
+| [Pi](../../applications/mixed_runtime_validation/workflows/pi_to_smol.yaml) | [smolagents](../../applications/mixed_runtime_validation/workflows/worker_agents/smol_reader.yaml) | `read_file` |
+
+[`model_type`](llm_config.md) 单独选择模型配置，配置中的 `adapter` 决定请求协议，例如 OpenAI Responses。
+在新任务中切换运行时，请确认模型配置、工具和 `runtime_options` 与所选运行时匹配。
+恢复已有检查点时，必须使用创建它的运行时和版本。
 
 ### Worker 会成为类型化工具
 
@@ -76,9 +90,15 @@ agentloom --help
 loom --help
 ```
 
-默认安装 `smol` Runtime 和专业 `code` 工具。选择 Pi 时使用
-`./install --runtime pi`，并准备 Node 22.19+ 与 npm；安装器会下载锁定版本的 SDK
-并构建桥接代码。`agentloom update` 会保留所选 Runtime。
+默认安装 smolagents 和专业代码工具。**要混用两种运行时**，保留默认安装，
+准备好 Node.js 22.19+ 和 npm，再安装 Pi SDK。
+
+```bash
+loom runtime install pi
+```
+
+只用 Pi 时可执行 `./install --runtime pi`。Node.js 代理模式的版本要求和锁定依赖的
+安装命令见[运行时安装指南](../en/runtime_installation.md)。
 
 创建本地模型配置：
 
@@ -86,23 +106,36 @@ loom --help
 cp config/model.example.yaml config/model.yaml
 ```
 
+编辑复制后的模型配置，保留默认记忆审核使用的 `summary` 配置。
+下面节选了两个供 Agent 使用的模型配置。
+
 ```yaml
 model:
   default_model_type: powerful
   powerful:
+    adapter: openai_chat
     model: "openai/<model-id>"
     api_key: "<api-key>"
     base_url: "https://<openai-compatible-endpoint>"  # OpenAI 可省略
-    tool_choice: "auto"
   fast:
+    adapter: openai_chat
     model: "openai/<fast-model-id>"
     api_key: "<api-key>"
     base_url: "https://<openai-compatible-endpoint>"
-    tool_choice: "auto"
 ```
 
 `config/model.yaml` 已被 Git 忽略，提供项目模型目录。Application 也可以在自身的
 `config/model.yaml` 中定义模型；Agent YAML 通过 `model_type` 选择模型。
+
+### 试跑双向调用
+
+安装两种运行时后，选用支持结构化工具调用的默认模型，运行[混用示例](../../applications/mixed_runtime_validation/)。
+两次运行都应从同一个文件中读出 `MIXED-ALPHA-8149`。
+
+```bash
+loom run applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+loom run applications/mixed_runtime_validation/workflows/pi_to_smol.yaml
+```
 
 ## 定义 Application
 
@@ -122,13 +155,12 @@ applications/release_review/
 └── sysprompt/                  # 可选的 runtime 提示词模板
 ```
 
-Supervisor 引用 Worker 定义：
-
-基座执行参数只写在 `runtime_options` 中。旧顶层 smol 字段静默忽略，不转换、不拒绝。
+在这个例子中，Pi Supervisor 把 API 审查交给 smolagents Worker。
+每个 Agent 的运行时参数都写在自己的 `runtime_options` 中。
 
 ```yaml
 name: "release_review"
-agent_runtime: "smolagents"
+agent_runtime: "pi"
 description: "Review an API release and its test evidence."
 model_type: "powerful"
 system_prompt:
@@ -188,10 +220,10 @@ runtime_options:
   max_steps: 8
 ```
 
-直接运行 Supervisor：
+定义好两个 Worker 并安装两种运行时后，运行 Supervisor。
 
 ```bash
-uv run loom run applications/release_review/workflows/release_review_agent.yaml
+loom run applications/release_review/workflows/release_review_agent.yaml
 ```
 
 也可以让支持 Skill 的编程助手先读取
@@ -259,10 +291,14 @@ print(result.output, result.run.run_id)
 框架源码直接放在 `src/app/`、`src/execution/`、`src/runtimes/`、`src/integrations/` 等职责模块中。
 安装配置将 `src/` 映射为 Python 包名 `agentloom`，所以上面的导入实际加载
 `src/app/runner.py`，磁盘上不需要再套一层 `agentloom` 目录。
-先运行 `uv sync --managed-python --locked --all-groups`，按仓库
-`.python-version` 安装项目，再调用 Python API。
-旧的 `src.*` 导入和模块命令已移除；命令入口为 `agentloom`、`loom` 和 `python -m agentloom`。
-各模块职责与迁移方式见[架构与迁移地图](../specs/architecture-migration-inventory.md)。
+在开发环境中通过 Python API 运行混用示例前，先把两种运行时装到同一个环境中。
+
+```bash
+uv sync --managed-python --locked --all-groups --extra smol --extra code
+.venv/bin/loom runtime install pi
+```
+
+命令入口为 `agentloom`、`loom` 和 `python -m agentloom`。旧的 `src.*` 导入和模块命令已移除。
 
 存储分配后的失败携带同一 receipt；若预检阶段拒绝运行，会在分配运行存储前发出
 `run.rejected` 事件。详见[结构化 Run API](run_observability.md)。
