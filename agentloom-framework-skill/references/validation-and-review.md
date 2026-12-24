@@ -6,11 +6,11 @@
 
 ```bash
 pwd
-test -f config/model.yaml
-git check-ignore -v config/model.yaml || true
+test -f config/system.yaml
+git check-ignore -v config/model.local.yaml
 ```
 
-`config/model.yaml` 通常是本机私有配置，缺失时先从同机可信工作区复制或让用户提供；不要凭空生成，也不要提交。
+用 `loom config show <Agent YAML>` 核对生效模型及来源。`config/model.local.yaml` 只存私有值，验证时不打印、不复制、不提交密钥。Pi 订阅使用 Pi 登录。
 
 ```bash
 .venv/bin/python agentloom-framework-skill/scripts/validate_application_yaml.py \
@@ -51,7 +51,7 @@ print(scan_app_structure('applications/<app_name>'))
 
 ```bash
 .venv/bin/python -m py_compile applications/<app_name>/<app_name>_app.py
-find applications/<app_name>/agent_tools -name '*.py' -print0 2>/dev/null | xargs -0 -r .venv/bin/python -m py_compile
+find applications/<app_name>/extensions -name '*.py' -print0 2>/dev/null | xargs -0 -r .venv/bin/python -m py_compile
 ```
 
 ## 可选运行验证
@@ -108,7 +108,7 @@ find applications/<app_name>/agent_tools -name '*.py' -print0 2>/dev/null | xarg
 .venv/bin/python -m pytest tests/pi_test/test_step_budget_application.py -q
 ```
 
-改动框架步数机制时，还需通过原生 Application 跑真实 LLM。使用受影响应用或隔离的验证 YAML，分别触发预算耗尽、同会话工具错误修正和提前成功；模型来自项目或应用的 `config/model.yaml`，按用户指定配置准备，不另造加载器。输出使用新目录；工具序列和整数参数明确标为测试资料。仓库中的模型桩测试不依赖未提交的本地应用。
+改动框架步数机制时，还需通过原生 Application 跑真实 LLM。使用受影响应用或隔离的验证 YAML，分别触发预算耗尽、同会话工具错误修正和提前成功；模型来自项目或应用的 `config/system.yaml`，按用户指定配置准备，不另造加载器。输出使用新目录；工具序列和整数参数明确标为测试资料。仓库中的模型桩测试不依赖未提交的本地应用。
 
 验收检查：上限为 2 时不发第 3 个对话请求；最后一步成功和提前保存仍正常交付；错误修正、结构化输出纠正和 Stop 继续不重置预算；同轮多个 Tool 计一步；独立 Worker 预算不串用；恢复保留已记录步数；原生 compact 不占对话步数。核对实际 HTTP 请求、response_id、Tool 结果和终结事件，预算耗尽必须为 `max_steps_error`，不能将正常保存误记为失败。
 
@@ -134,7 +134,7 @@ find applications/<app_name>/agent_tools -name '*.py' -print0 2>/dev/null | xarg
 export AGENTLOOM_RUNTIME_ROOT=/tmp/agentloom-runtime-checkpoint
 ```
 
-只有在专门验证配置解析时，才在隔离 checkout 的项目根 `config/system.yaml` 修改 `runtime.root_dir`。存储根和保留策略仍只允许全局配置；Application overlay 仅可覆盖 `logging` 和 `runtime.trace`。执行前清理 `/tmp/agentloom-runtime-checkpoint`，验收结束后取消环境变量或恢复隔离 checkout 的配置。
+只有在专门验证配置解析时，才在隔离 checkout 的项目根 `config/system.yaml` 修改 `runtime.root_dir`。存储根和保留策略仍只允许全局配置；Application overlay 仅可覆盖 `logging` 和 `trace`。执行前清理 `/tmp/agentloom-runtime-checkpoint`，验收结束后取消环境变量或恢复隔离 checkout 的配置。
 
 必须验证的证据：
 

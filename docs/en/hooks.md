@@ -5,9 +5,33 @@ instructions and resources; they cannot declare or register Hooks.
 
 ## Configuration
 
-Hooks are authorized only by an explicit `hooks:` block in global system,
-application system, or Agent YAML. A block can reference reusable Bundles and
-declare Shell Hooks directly:
+Declare a Hook in project or Application `system.yaml` or directly in the Agent YAML. The `id` names this check for overrides. There is no separate registration step.
+
+### Python Hook
+
+```yaml
+hooks:
+  Stop:
+    - id: review-complete
+      module: my_app.extensions.review
+      function: check_review
+```
+
+```python
+# my_app/extensions/review.py
+from agentloom.execution.hooks import HookContext, HookResult
+
+def check_review(context: HookContext) -> HookResult:
+    if context.bindings["ledger"].snapshot()["finalized"]:
+        return HookResult()
+    return HookResult(decision="block", reason="Finish the review before stopping.")
+```
+
+The host in this example supplies the current ledger through `bind_tool_factory_bindings({"ledger": ledger})` from `agentloom.app.tool_factory` while invoking the Worker. The [tool](tool_context.md) and Hook see the same object. These host bindings do not become model arguments or Shell input. Use trusted, importable synchronous functions. They run in the host process and may return `HookResult` or `None`. Only Shell commands accept a timeout.
+
+### Shell Hooks and Bundles
+
+Use `command` for an external process. Bundles group reusable checks.
 
 ```yaml
 hooks:
@@ -39,12 +63,13 @@ The configured Bundle key must equal `HOOK.yaml.name`. Relative Bundle paths
 resolve from the declaring AgentLoom/application root. Bundle commands run with
 the Bundle directory as cwd; direct commands run from the declaring root.
 
-Each enabled entry accepts only:
+### Hook fields
 
 | Field | Required | Meaning |
 |---|---:|---|
 | `id` | yes | Stable global Hook identity |
-| `command` | yes | Trusted Shell command |
+| `command` | Shell only | Trusted Shell command |
+| `module`, `function` | Python only | Importable module and callback. Mutually exclusive with `command` and `timeout`. |
 | `matcher` | tool events only | `*` or a full-match regular expression |
 | `timeout` | no | Positive seconds; default `20` |
 | `enabled` | no | Defaults to `true`; `false` is a tombstone |

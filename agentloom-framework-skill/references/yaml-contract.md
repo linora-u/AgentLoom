@@ -137,7 +137,7 @@ PI 的 `runtime_options.max_steps` 默认 80。一轮模型回复及其工具批
 ## 模型与配置
 
 - Agent YAML 不写 `model`、`llm`、`langfuse`。
-- `model_type` 必须存在于项目与 Agent 所属应用 `config/model.yaml` 合并后的有效模型目录。
+- `model_type` 必须存在于项目与 Agent 所属应用 `config/system.yaml` 合并后的有效模型目录。
 - 不写 `model_type` 时依赖 `model.default_model_type`，但生成新 Application 时推荐显式写出实际可用类型。
 - 仅 smolagents 开启 `runtime_options.smart_summary` 时要求 `summary`；Pi 使用当前模型压缩上下文。
 - 每个模型类型（包括 `summary`）必须显式声明 `adapter`，合法值为 `openai_chat`、`openai_responses`、`anthropic_messages`。
@@ -178,7 +178,7 @@ Tool 规则：
 tools:
   - name: "save_design"
     factory:
-      module: "applications.<app>.agent_tools.factory"
+      module: "applications.<app>.extensions.factory"
       function: "create_save_design_tool"
 ```
 
@@ -206,7 +206,7 @@ tools:
     fixed_args:
       path: "."
   - name: "get_module_context"
-    module: "applications.<app>.agent_tools.module_context"
+    module: "applications.<app>.extensions.module_context"
     function: "get_module_context"
 ```
 

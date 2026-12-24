@@ -82,7 +82,8 @@ Run five real canaries, then the full campaign with at most two independent
 cohorts in parallel. The fixed canary includes the reviewer-driven
 Application-scope writer:
 
-The local, untracked `config/model.yaml` must provide a tool-capable `summary`
+Define a tool-capable `summary` model in `config/system.yaml` and keep credentials
+in the ignored `config/model.local.yaml`. Use a `summary`
 profile with `num_retries: 0` and `parallel_tool_calls: false`. The campaign
 rejects `thinking.type: disabled` for the validated endpoint, records only a
 secret-free fingerprint of the complete provider behavior config, and fails

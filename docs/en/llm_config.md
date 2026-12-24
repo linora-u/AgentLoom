@@ -1,18 +1,23 @@
-# AgentLoom LLM Model Configuration (`model.yaml`) Complete Reference
+# AgentLoom model configuration
 
-> **Document scope**: This document details **every** configuration parameter in `config/model.yaml`.
-> For override relationships between configuration files, see [Configuration System Overview](config-overview.md).
-> For global system configuration, see [System Configuration Reference](system_config.md).
-> For Agent YAML parameters, see [Agent Configuration Reference](agent_config.md).
+Declare public profiles under `model` in project or Application `config/system.yaml`. Each profile needs an explicit adapter and a model ID. Set `model_type` in [Agent YAML](agent_config.md) to select one. See [the configuration overview](config-overview.md) for the full hierarchy.
 
-`config/model.yaml` is AgentLoom's **model protocol, routing, and parameter configuration file**, controlling LLM model types (powerful/fast/summary or custom types), wire adapters, API credentials, inference parameters, and retry policies.
+Application profiles replace entire project profiles with the same name, including their credentials. Other profiles and an unspecified default are inherited. Cross-Application Workers use their own Application's catalog. New attempts load current settings. A running session keeps its selected model.
 
-> ⚠️ **Important**: LLM configuration is **loaded independently** and does not participate in the `system.yaml` deep merge override chain. If `model`/`llm` appears in `config/system.yaml` or `applications/<app>/config/system.yaml`, it will be automatically filtered and a warning will be printed.
+Use a Git-ignored `config/model.local.yaml` in the corresponding project or Application for private values. It patches only the fields supplied. Public `system.yaml` rejects `api_key`, `extra_headers` and Langfuse keys. For Pi subscriptions, use the runtime login.
 
+```yaml
+# config/model.local.yaml
+model:
+  powerful:
+    api_key: "<api-key>"
+  fast:
+    api_key: "<api-key>"
+  summary:
+    api_key: "<api-key>"
+```
 
-The framework loads project `config/model.yaml` and the model file belonging to each Agent’s Application. Same-name Application profiles replace entire project profiles; other project models remain available. An Application may override `model.default_model_type`; otherwise it inherits the project default. Cross-Application Workers use their own definition directory. The project model file is optional when the Application supplies all required models. New executions and task attempts read current configuration; each running session keeps its selected model. Existing SDK retries and checkpoint compatibility rules remain unchanged. Existing `llm.yaml` files must migrate.
-
----
+When migrating a standalone `model.yaml`, move public profiles to `system.yaml` and private values to `model.local.yaml`. Remove the old file before running. An existing standalone catalog is accepted only when its directory does not also define `model` or `langfuse` in `system.yaml`. Legacy `llm.yaml` and `llm.yml` must be migrated.
 
 ## Table of Contents
 
@@ -32,7 +37,7 @@ The framework loads project `config/model.yaml` and the model file belonging to 
 
 ## Quick Reference: Complete YAML Structure
 
-The following shows the **complete structure** of `config/model.yaml`, with all fields and their default values:
+The following public profiles go under `model` in `config/system.yaml`.
 
 ```yaml
 # ============================================
@@ -47,7 +52,6 @@ model:
     adapter: openai_chat
     model: "openai/azure-gpt-5-chat"
     base_url: "https://llm-gateway.example.com/v1"
-    api_key: "your-api-key"
     description: "Summary model, suitable for summarization and extraction"
     temperature: 1.0
     max_tokens: 2048
@@ -59,8 +63,7 @@ model:
   powerful:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-opus-4-5"
-    base_url: "https://llm-gateway-proxy.inner.chj.cloud/llm-gateway"
-    api_key: "your-api-key"
+    base_url: "https://llm-gateway.example.com/v1"
     description: "High-quality reasoning model, suitable for complex analysis/code tasks"
     temperature: 0.2
     max_tokens: 8192
@@ -72,7 +75,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-sonnet-4-5"
     base_url: "https://llm-gateway.example.com/v1"
-    api_key: "your-api-key"
     description: "Low-latency model, suitable for simple tasks"
     temperature: 1.0
     max_tokens: 1024
@@ -107,7 +109,7 @@ Application default_model_type, otherwise project default_model_type
 ValueError
 ```
 
-> ⚠️ **Note**: The resolved model type must exist in `model.yaml`. If an Agent YAML explicitly specifies a missing `model_type`, the effective default points to a missing type, or neither the Agent nor the effective configuration provides a model type, the framework will **raise an error** (`ValueError`) directly.
+> ⚠️ **Note**: The resolved model type must exist in `system.yaml`. If an Agent YAML explicitly specifies a missing `model_type`, the effective default points to a missing type, or neither the Agent nor the effective configuration provides a model type, the framework will **raise an error** (`ValueError`) directly.
 
 **Example**:
 
@@ -120,7 +122,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.2
 ```
 
@@ -149,19 +150,16 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 
   fast:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 
   summary:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-gateway.com/v1"
-    api_key: "sk-your-api-key"
 ```
 
 ---
@@ -269,9 +267,10 @@ automatically. An uncapped request can still reach a Provider's own limit.
 
 ### 3.4 extra_headers Request Headers
 
-`extra_headers` applies only to the current model type. When unset, the underlying SDK decides the HTTP request headers. Legacy `model_request_headers` entries in `system.yaml` are ignored.
+Set per-model HTTP headers in the private file. If omitted, the SDK chooses the request headers.
 
 ```yaml
+# config/model.local.yaml
 model:
   powerful:
     extra_headers:
@@ -282,11 +281,6 @@ model:
     extra_headers:
       X-Model-Tier: "fast"
 ```
-
-> You can also override via **environment variables** (JSON string format):
-> ```bash
-> POWERFUL_MODEL_EXTRA_HEADERS='{"X-Req-Source":"cli","X-Trace":"debug"}'
-> ```
 
 ### 3.5 context_cache Behavior
 
@@ -354,7 +348,7 @@ Agent YAML references your defined type names through the `model_type` field.
 **Example 1: Fully custom naming**
 
 ```yaml
-# config/model.yaml — Not using powerful/fast/summary, fully custom
+# config/system.yaml — Not using powerful/fast/summary, fully custom
 model:
   default_model_type: "main"
 
@@ -362,14 +356,12 @@ model:
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.2
 
   code_review:                   # ✅ Custom type
     adapter: anthropic_messages
     model: "anthropic/claude-3-5-sonnet"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.1
     max_tokens: 16384
     timeout: 600
@@ -378,7 +370,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://api.openai.com/v1"
-    api_key: "your-openai-key"
     temperature: 0.3
     max_tokens: 4096
 
@@ -386,20 +377,19 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://api.openai.com/v1"
-    api_key: "your-openai-key"
     temperature: 0.3
 ```
 
 ```yaml
 # Agent YAML — Reference custom type
 name: "code_review_agent"
-model_type: "code_review"        # References code_review defined in model.yaml
+model_type: "code_review"        # References code_review defined in system.yaml
 ```
 
 **Example 2: Minimal configuration (all Agents share one model)**
 
 ```yaml
-# config/model.yaml — All Agents share a single model
+# config/system.yaml — All Agents share a single model
 model:
   default_model_type: "default"
 
@@ -407,7 +397,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-gateway.com/v1"
-    api_key: "your-key"
     temperature: 0.3
 ```
 
@@ -429,14 +418,11 @@ model:
     retry_delay: 10.0
     max_retry_delay: 60.0
     context_cache: true
-    extra_headers:
-      X-Model-Tier: "powerful"
 
   fast:
     adapter: openai_chat
     model: "gemini/gemini-3_1-pro-preview"
     base_url: "https://generativelanguage.googleapis.com/v1"
-    api_key: "gemini-key"
     temperature: 1.0
     max_tokens: 1024
     timeout: 60
@@ -445,8 +431,7 @@ model:
   summary:
     adapter: openai_chat
     model: "openai/azure-gpt-5-chat"
-    base_url: "https://portal-k8s-prod.ep.chehejia.com/api/copilot/v3/openai/azure-gpt-5-chat/v1"
-    api_key: "summary-key"
+    base_url: "https://llm-gateway.example.com/v1"
     temperature: 1.0
     max_tokens: 2048
     timeout: 300
@@ -489,27 +474,7 @@ Code default values (defaults.py)
 
 ## 5. langfuse — Observability Configuration (Future Support)
 
-> ⚠️ **The current version has not yet integrated Langfuse automatic tracing.** The code includes a pre-allocated `LangfuseSettings` configuration model, but it has not been connected to LiteLLM's callback pipeline. There is **no need** to configure the langfuse section in `config/model.yaml`.
-
-Future versions plan to integrate Langfuse. At that time, simply add the following configuration to `config/model.yaml`:
-
-```yaml
-# Configuration for enabling Langfuse in future versions (currently inactive)
-langfuse:
-  enabled: true
-  host: "https://us.cloud.langfuse.com"
-  public_key: "pk-lf-xxxxxxxx"
-  secret_key: "sk-lf-xxxxxxxx"
-```
-
-| Parameter | Type | Description |
-|------|------|------|
-| `langfuse.enabled` | `bool` | Whether to enable tracing |
-| `langfuse.host` | `str` | Langfuse service endpoint |
-| `langfuse.public_key` | `str` | Public key |
-| `langfuse.secret_key` | `str` | Secret key |
-
----
+The reserved `langfuse` settings do not activate automatic tracing. Put any credentials in `config/model.local.yaml`. Select the Run's recorder through [trace configuration](config-overview.md#3-models-and-extensions).
 
 ## 6. Retry Mechanism Details
 
@@ -678,7 +643,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://api.openai.com/v1"
-    api_key: "sk-your-openai-key"
     temperature: 0.2
     max_tokens: 8192
     timeout: 120
@@ -715,7 +679,6 @@ model:
     adapter: anthropic_messages
     model: "anthropic/aws-claude-opus-4-5"
     base_url: "https://your-anthropic-gateway.com"
-    api_key: "anthropic-specific-key"
     requests_per_minute: 30
     temperature: 0.2
     max_tokens: 8192
@@ -724,7 +687,6 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://api.openai.com/v1"
-    api_key: "openai-specific-key"
     requests_per_minute: 30
     temperature: 0.7
     max_tokens: 1024
@@ -733,7 +695,6 @@ model:
     adapter: openai_chat
     model: "gemini/gemini-1.5-flash"
     base_url: "https://generativelanguage.googleapis.com/v1"
-    api_key: "gemini-specific-key"
     requests_per_minute: 30
     temperature: 0.3
     max_tokens: 2048
@@ -747,20 +708,17 @@ model:
     adapter: openai_chat
     model: "openai/gpt-4o"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.2
 
   fast:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.7
 
   summary:
     adapter: openai_chat
     model: "openai/gpt-4o-mini"
     base_url: "https://your-openai-proxy.com/v1"
-    api_key: "sk-your-key"
     temperature: 0.3
 ```

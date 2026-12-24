@@ -6,7 +6,7 @@
 applications/<app_name>/
 ├── README.md
 ├── <app_name>_app.py                 # 可选：需要预处理、后处理或批处理时创建
-├── agent_tools/
+├── extensions/
 │   └── <tool_module>.py
 ├── skills/
 │   └── <skill_name>/
@@ -16,17 +16,18 @@ applications/<app_name>/
 │       ├── HOOK.yaml
 │       └── scripts/
 ├── config/
-│   ├── system.yaml                    # 可选应用行为覆盖
-│   └── model.yaml                     # 可选应用模型覆盖
+│   ├── system.yaml                    # 应用模型、Worker 路由、Trace 与系统覆盖
+│   ├── model.local.yaml               # 可选，私有凭据，Git 忽略
+│   └── prompts/                       # 可选，较长的提示词
 └── workflows/
     ├── <app_name>_agent.yaml
     └── worker_agents/
         └── <worker>.yaml
 ```
 
-`workflows/` 是 Application 标识；`agent_tools/` 只在需要确定性工具时创建；`skills/` 只存放应用私有 Skill；`hooks/` 只存放显式引用的独立 Hook Bundle；`config/` 在需要应用级系统或模型配置时创建。
+`workflows/` 是 Application 标识；`extensions/` 按需放置 Python 工具、Hook 和 Trace 工厂；`skills/` 只存放应用私有 Skill；`hooks/` 只存放显式引用的独立 Hook Bundle；`config/` 在需要应用级系统或模型配置时创建。
 
-模型路由、密钥、温度、重试、限流等写在项目或所属应用的 `config/model.yaml`，Agent 通过 `model_type` 选择。框架自动按模型名整条覆盖；应用未覆盖的项目模型仍可使用。
+模型路由、温度、重试、限流等写在项目或所属应用的 `config/system.yaml`，密钥和私有请求头写在同级 `config/model.local.yaml`，Agent 通过 `model_type` 选择。框架自动按模型名整条覆盖；应用未覆盖的项目模型仍可使用。
 
 创建目录前先执行 [`reuse-first.md`](reuse-first.md) 的复用门禁。Application 入口默认调用公开接口，不创建 `YamlConfiguredAgent` 子类、不覆盖 Tool Gateway、不包装 PI/smolagents Runtime，也不维护第二套 YAML 或模型配置加载。
 
@@ -39,8 +40,8 @@ applications/<app_name>/
 使用 `goal: true` 或 `goal: {enabled: true}`。Goal 持续推进直到显式完成、中断或错误。
 Worker YAML 一律不写 `goal`。
 3. `skills/<skill_name>/SKILL.md` 与必要资源
-4. `hooks/<hook_name>/HOOK.yaml` 与脚本（仅需要 Hook 时）
-5. `agent_tools/*.py`
+4. `hooks/<hook_name>/HOOK.yaml` 与脚本（仅使用 Bundle 时）
+5. `extensions/*.py`
 6. `config/system.yaml`
 7. `<app_name>_app.py`（可选；只有需要预处理、后处理或批处理时创建）
 8. `README.md`
@@ -118,11 +119,11 @@ if __name__ == "__main__":
 - 约定目录会自动发现；额外目录只用 `skills.paths` 配置。
 - Skill 只提供说明，不授予脚本、网络或工具权限；需要执行时使用 Agent 已有工具和权限。
 - 如果某个 skill 只服务当前 Application，放在 `applications/<app_name>/skills/`；确实跨应用复用时，再考虑全局 runtime skill。
-- `SKILL.md` 不得包含 `hooks`；确定性事件行为使用独立 `hooks/<name>/HOOK.yaml` Bundle，并通过 system/Agent YAML 顶层 `hooks.bundles` 显式引用。
+- `SKILL.md` 不得包含 `hooks`；在 Agent YAML 的 `hooks` 中用 `module` 和 `function` 声明 Python Hook，也可直接指定 Shell 命令或显式引用 Bundle。
 
 ## 应用级 config/system.yaml 原则
 
-只有需要覆盖当前 Application 的系统行为时才创建：
+应用需要声明自己的模型、Worker 角色、Trace 或其他系统行为时创建该文件。
 
 ```yaml
 hooks:

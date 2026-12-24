@@ -1,26 +1,20 @@
 # AgentLoom 配置体系总览
 
-本文档介绍 AgentLoom 框架的配置体系架构，包括配置文件的分类、加载层级、覆盖机制以及 LLM 配置的独立性。
+## 1. 配置写在哪里
 
+| 文件 | 职责 |
+|---|---|
+| 项目 `config/system.yaml` | 共享模型、运行目录、权限、日志、Trace 和默认值。 |
+| 应用 `config/system.yaml` | 按需覆盖项目配置，声明 Worker 路径和并发数。 |
+| Agent `workflows/*.yaml` | 任务、`agent_runtime`、`model_type`、提示词、工具、Hook 和 Skill。仅顶层 Supervisor 可启用 [Goal Mode](goal_mode.md)。 |
+| 项目或应用的 `config/model.local.yaml` | 同级模型的密钥和私有覆盖项，由 Git 忽略。 |
 
-框架自动加载项目 `config/model.yaml` 与 Agent 所属应用的 `config/model.yaml`。同名模型整条替换，其他项目模型保留；应用可声明自己的 `model.default_model_type`，未声明则继承项目默认值。跨应用 Worker 按自己的定义目录加载，应用之间不会互相覆盖。项目模型文件可省略，只需有效模型目录包含实际所需类型。新执行或任务重试读取最新配置，一次运行内固定模型；SDK 请求重试及断点恢复兼容规则沿用现有行为。旧 `llm.yaml` 必须迁移。
+详见 [Agent 配置](agent_config.md)、[系统配置](system_config.md) 和 [模型配置](llm_config.md)。
+下面的命令显示生效配置和来源文件，不导入扩展函数，也不调用模型。
 
-## 1. 配置文件分类
-
-AgentLoom 的配置主要分为三大类，分别存放在不同的配置文件中：
-
-| 配置文件 | 默认路径 | 作用与定位 |
-|----------|----------|------------|
-| `system.yaml` | `config/system.yaml` | **全局系统配置**。控制工具、工作区、权限和运行时存储等系统级行为。 |
-| `model.yaml` | `config/model.yaml` | **全局模型配置**。每个模型类型显式选择 wire adapter，并独立管理模型名、凭据、网关和请求参数。 |
-| `agent_xxx.yaml` | `applications/<app>/workflows/*.yaml` | **Agent 配置**。定义角色、runtime、必填 task、可选 system_prompt、工具和模型类型；顶层 Supervisor 还可配置 [Goal Mode](goal_mode.md)，Worker 不允许配置 Goal。 |
-| *应用级系统配置* | `applications/<app>/config/system.yaml` | **可选的应用级覆盖**。用于覆盖特定应用的默认系统行为（例如修改工作区或替换默认工具）。 |
-| *应用级模型配置* | `applications/<app>/config/model.yaml` | **可选的模型覆盖**。按模型名整条替换项目模型，其他项目模型保留。 |
-
-> 详情参考：
-> - [Agent YAML 配置参考](agent_config.md)
-> - [系统配置参考](system_config.md)
-> - [LLM 配置参考](llm_config.md)
+```bash
+loom config show applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+```
 
 ## 2. 配置加载与合并层级 (Cascade)
 
@@ -49,11 +43,11 @@ flowchart TD
 
 #### Level 3: Agent 级覆盖
 单个 Agent 的 YAML 文件除了定义 task 与可选 system_prompt 外，还可以覆盖系统的部分配置。支持覆盖的白名单字段（`_WORKFLOW_OVERLAY_KEYS`）包含：
-- `system`, `runtime_options`, `context_engine`, `tool_access_control`, `tools`, `shell_settings`, `default_toolsets`, `toolsets`, `mcp_servers`, `self_learning`, `hooks`。
+- `system`, `runtime_options`, `context_engine`, `tool_access_control`, `tools`, `tool_metadata`, `tool_output_limits`, `skills`, `shell_settings`, `default_toolsets`, `toolsets`, `mcp_servers`, `self_learning`, `hooks`。
 
 ### Runtime 存储归属
 
-Application 级 `config/system.yaml` 可覆盖当前应用的 `logging` 和 `runtime.trace`。存储根与保留策略仍只允许写在项目级配置，一个进程保持同一套任务发现边界。Agent YAML 不允许覆盖 `runtime` 或 `logging`。
+Application 级 `config/system.yaml` 可覆盖当前应用的 `logging` 和 `trace`。存储根与保留策略仍只允许写在项目级配置，一个进程保持同一套任务发现边界。Agent YAML 不允许覆盖 `runtime` 或 `logging`。
 
 隔离子进程可用 `AGENTLOOM_RUNTIME_ROOT` 覆盖整套 runtime home；该覆盖不会只移动 self-learning。
 
@@ -77,26 +71,39 @@ logging:
 
 文件日志由 `logging.file_enabled` 控制，并按大小和备份数有界轮转。`loom run --no-file-log` 只关闭本次 attempt 的文件日志，不会关闭 checkpoint 或 Shell audit。`loom clean-runtime` 在 canonical runtime home 内应用 run retention。
 
-## 3. LLM 配置的完全隔离
+## 3. 模型与扩展
 
-在 AgentLoom 中，**LLM 配置（`model.yaml`）与系统配置（`system.yaml`）是物理隔离的**。
+每一级先读取 `system.yaml` 的 `model`，再用同级私有 `model.local.yaml` 覆盖指定字段。应用同名模型会整条替换项目模型，包括凭据。其他模型和未指定的 `model.default_model_type` 继续继承。跨应用 Worker 使用自身所属应用的模型目录。Agent 通过 `model_type` 选模型，通过 `agent_runtime` 选执行引擎。
 
-### 为什么隔离？
-- **防止泄漏**：确保敏感的 `api_key` 不会被意外写入业务 Agent 的配置中。
-- **职责单一**：Agent 只需要关心自己要做什么，不需要关心模型底层的网络请求参数。
-- **Schema 独立**：系统配置使用 `RootSettings` 校验，而模型使用 `LLMConfig` 校验。
+应用可以给 Worker 起一个角色名，指定相对应用根目录的路径和并发数。并发数不改变每批输入的数据量。
 
-### 隔离机制
-1. **拦截写入**：在加载 `system.yaml` 或 Agent YAML 时，系统会主动过滤掉 `model`, `llm`, `langfuse` 这三个顶级字段，并打印警告。
-2. **通过 `model_type` 关联**：Agent 在配置中只指定 `model_type: "powerful"`（模型分类标签）。
-3. **参数读取链**：
-   当 `model_type` 已经解析完成后，参数查找顺序为：
-   `models[model_type].参数` → `代码内置默认值`。
-   如果 Agent YAML 和 `model.default_model_type` 都没有提供模型类型，模型调用会直接以 `ValueError` 失败。
+```yaml
+# Application config/system.yaml
+agents:
+  review:
+    path: workflows/worker_agents/pi_reader.yaml
+    concurrency: 3
+trace:
+  backend: local
+```
 
-每个模型类型（包括 `summary`）还必须配置 `adapter`。当前合法值为
-`openai_chat`、`openai_responses`、`anthropic_messages`。`model` 是传给
-LiteLLM 的不透明名字；框架不从模型名前缀推断协议，也不在 adapter 之间回退。
+工具和 [Hook](hooks.md) 可以在 Agent YAML 中直接引用可信、可导入的 Python 函数。一次 Run 的所有 Agent 共用一个 Trace 记录器。`trace.backend: local` 将记录保存在本地，`trace.backend: "off"` 关闭记录。要自定义记录方式，在项目或应用 `system.yaml` 里将 `backend` 换成工厂函数。
+
+```yaml
+trace:
+  module: my_app.extensions.trace
+  function: create_trace_backend
+```
+
+```python
+# my_app/extensions/trace.py
+from agentloom.execution.observability import TraceRecorder
+
+def create_trace_backend(context):
+    return TraceRecorder(context)
+```
+
+示例复现本地记录行为。要改变记录方式，可返回使用传入上下文的 `TraceRecorder` 子类实例。框架每次 Run 创建并关闭一次记录器。`backend` 和工厂函数只能选一个，同一文件不能同时定义 `trace` 和 `runtime.trace`，Agent YAML 也不能单独配置 Trace。
 
 ## 4. 全局 C 单例 (Unified Access)
 

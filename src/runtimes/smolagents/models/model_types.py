@@ -243,7 +243,7 @@ class ModelTypeManager:
         framework raises ``ValueError`` immediately.
 
         If `model_type` is explicitly specified but not defined in
-        model.yaml, a ``ValueError`` is raised to surface configuration
+        system.yaml, a ``ValueError`` is raised to surface configuration
         errors early.
 
         Args:
@@ -255,7 +255,7 @@ class ModelTypeManager:
 
         Raises:
             ValueError: When the explicitly requested model type is not
-                defined in model.yaml.
+                defined in system.yaml.
         """
         if not model_type:
             default_type = (C.default_model_type or "").strip()

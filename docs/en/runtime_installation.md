@@ -74,7 +74,6 @@ For development and the complete test suite:
 ```sh
 uv sync --locked --all-groups --extra smol --extra code --extra durable
 uv run --locked --extra smol --extra code --extra durable loom runtime install pi
-cp config/model.example.yaml config/model.yaml  # Only when no local config exists.
 uv run --locked --extra smol --extra code --extra durable pytest tests/
 ```
 

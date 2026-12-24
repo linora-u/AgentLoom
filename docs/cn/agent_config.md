@@ -6,7 +6,7 @@
 > **文档定位**：本文档详细说明 Agent YAML 的**每一个**配置参数。
 > 关于配置文件之间的覆盖关系，请参阅 [配置体系总览](config-overview.md)。
 > 关于 `config/system.yaml`，请参阅 [系统配置文档](system_config.md)。
-> 关于 `config/model.yaml`，请参阅 [LLM 配置文档](llm_config.md)。
+> 关于 `config/system.yaml`，请参阅 [LLM 配置文档](llm_config.md)。
 
 Agent YAML 定义单个 Agent 的可选长期指令、必填用户任务、工具、模型和 Skill。Agent 分为 **Supervisor**（多 Agent 编排者）和 **Worker**（具体任务执行者）两种角色。
 Agent 运行时通过必填的 `agent_runtime` 选择；当前注册值为
@@ -14,7 +14,7 @@ Agent 运行时通过必填的 `agent_runtime` 选择；当前注册值为
 
 两种角色只使用 `.yaml` 或 `.yml` 定义。Markdown 可作为 `system_prompt.path` 指向的提示词正文，不能直接作为 Agent 定义。CLI、Schedule 和 Python 入口读取同一份 YAML 任务。
 
-> ⚠️ **LLM 配置隔离**：Agent YAML 中的 `model`/`llm`/`langfuse` 会被自动过滤并输出 warning。LLM 参数只能在 `config/model.yaml` 中定义，Agent 通过 `model_type` 字段选择使用哪个预定义模型类型。
+> Agent 用 `model_type` 选择模型。模型定义写在 `config/system.yaml`，凭据写在 `config/model.local.yaml`。
 
 ---
 
@@ -448,7 +448,7 @@ AgentLoom 按 schema 校验参数并执行已注册 Tool。框架不会从自然
 
 ### 3.7 `model_type` — 模型选择
 
-Agent YAML 不能直接修改 LLM 参数，但可以通过 `model_type` **选择**使用 `config/model.yaml` 中定义的哪个模型类型。
+Agent YAML 不能直接修改 LLM 参数，但可以通过 `model_type` **选择**使用 `config/system.yaml` 中定义的哪个模型类型。
 
 | 预定义类型 | 适用场景 | 说明 |
 |-----------|----------|------|
@@ -456,7 +456,7 @@ Agent YAML 不能直接修改 LLM 参数，但可以通过 `model_type` **选择
 | `"fast"` | 简单分类、路由、轻量 Worker | 快速响应，成本低 |
 | `"summary"` | 文本摘要、信息提取 | 中等能力 |
 
-也支持 `model.yaml` 中自定义的任意类型名（如 `"code_review"`）。
+也支持 `system.yaml` 中自定义的任意类型名（如 `"code_review"`）。
 
 **解析逻辑**：
 1. Agent YAML 指定了 `model_type` → 使用该值，如果该类型不存在，**直接报错 (`ValueError`)，不会静默回退**。
@@ -1379,20 +1379,9 @@ Agent YAML 中以下顶层字段能覆盖系统配置（源码 `_WORKFLOW_OVERLA
 | `skills` | 独立三层叠加加载（详见 [3.8](#38-skills--技能包配置)） |
 | `agent_runtime` / `model_type` | Agent runtime 与模型类型选择参数 |
 
-### 9.4 LLM 配置隔离
+### 9.4 模型与扩展配置
 
-以下 key 在 Agent YAML 中会被**自动过滤**（`_LLM_ONLY_TOP_LEVEL_KEYS`）：
-
-| 被过滤的 Key | 唯一合法位置 |
-|-------------|-------------|
-| `model` | `config/model.yaml` |
-| `llm` | `config/model.yaml` |
-| `langfuse` | `config/model.yaml` |
-
-```
-WARNING: Ignoring top-level key 'model' in agent config;
-         LLM settings must come from config/model.yaml only.
-```
+Agent YAML 拒绝 `model`、`llm`、`langfuse`、`agents` 和 `trace`。共享模型和 Run 的记录方式写在 `system.yaml`，Worker 角色表写在应用的 `system.yaml`。工具和 [Hook](hooks.md) 可在 Agent YAML 里直接指定 `module` 和 `function`，宿主必须能导入该模块。
 
 ### 9.5 Deep Merge 规则
 
@@ -1627,7 +1616,7 @@ rg 'SECURITY_BLOCK|WHITELIST_REJECT|PATH_VIOLATION' "$run_dir/audit/shell.jsonl"
 | `system_prompt` | ❌ | ✅ | ✅ | `str` / `{path: str}` | Runtime 默认指令 |
 | `goal` | ❌ | ✅ | ❌ | `bool`/`dict` | `false` |
 | `tools` | ❌ | ✅ | ✅ | `list[dict]` | `[]` |
-| `model_type` | ❌ | ✅ | ✅ | `str` | `config/model.yaml` 中的 `model.default_model_type`；无隐式默认值 |
+| `model_type` | ❌ | ✅ | ✅ | `str` | `config/system.yaml` 中的 `model.default_model_type`；无隐式默认值 |
 | `runtime_options.prompt_template_path` | ❌ | ✅ | ✅ | `str` | 不设置 |
 | `runtime_options.planning_interval` | ❌ | ✅ | ✅ | `int` | 不设置 |
 | `runtime_options.todo_mode` | ❌ | ✅ | ✅ | `str` | `"auto"` |

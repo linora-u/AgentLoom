@@ -2,7 +2,7 @@
 
 These manual runners call the configured real models. They do not run under
 ordinary pytest. Start them from the checkout under validation with its configured
-Python environment and ignored `config/model.yaml`. A new `--workspace` is required
+Python environment, `config/system.yaml` and any private `config/model.local.yaml`. A new `--workspace` is required
 for each attempt; existing directories are never cleared.
 
 ```bash
@@ -18,7 +18,7 @@ path adaptations are copied to ignored `applications/architecture_acceptance_*`
 Applications to preserve stable project discovery. Runtime, fixture and result
 directories are private to the selected evidence directory.
 
-The protocol matrix reads the ignored `config/model.yaml` without modifying it.
+The protocol matrix reads the project catalog and its private overrides without changing either file.
 For each of `openai_chat`, `openai_responses`, and `anthropic_messages`, it
 selects one explicitly configured profile and runs the same minimal
 smolagents/Tool Gateway/final-answer Application through public `execute_app`.
@@ -92,7 +92,7 @@ provider authentication installed:
 
 ```sh
 .venv/bin/python tests/acceptance/config_path_validation.py \
-  --model-config applications/news_agent/config/model.yaml \
+  --model-config applications/news_agent/config/system.yaml \
   --pi-profile codex_luna_news_initial --smol-profile deepseek_v4_1 \
   --output .agentloom/validation/config-paths-001
 ```

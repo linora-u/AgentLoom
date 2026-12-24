@@ -1,26 +1,20 @@
 # AgentLoom Configuration System Overview
 
-This document introduces the configuration system architecture of the AgentLoom framework, including configuration file classification, loading hierarchy, override mechanisms, and the independence of LLM configuration.
+## 1. Where to edit settings
 
+| Location | What it controls |
+|---|---|
+| Project `config/system.yaml` | Shared model profiles, runtime storage, permissions, logging, trace and defaults. |
+| Application `config/system.yaml` | Optional overrides and named Worker routes with concurrency limits. |
+| Agent `workflows/*.yaml` | Task, `agent_runtime`, `model_type`, prompt, tools, hooks and skills. Only a top-level Supervisor may enable [Goal Mode](goal_mode.md). |
+| `config/model.local.yaml` in the project or Application | Git-ignored keys and private overrides for profiles defined at that level. |
 
-The framework loads project `config/model.yaml` and the model file belonging to each Agent’s Application. Same-name Application profiles replace entire project profiles; other project models remain available. An Application may override `model.default_model_type`; otherwise it inherits the project default. Cross-Application Workers use their own definition directory. The project model file is optional when the Application supplies all required models. New executions and task attempts read current configuration; each running session keeps its selected model. Existing SDK retries and checkpoint compatibility rules remain unchanged. Existing `llm.yaml` files must migrate.
+See [Agent YAML](agent_config.md), [system settings](system_config.md) and [model settings](llm_config.md).
+Inspect the effective settings and their sources without importing extension functions or calling a model.
 
-## 1. Configuration File Classification
-
-The configuration of AgentLoom is primarily divided into three major categories, stored in different configuration files:
-
-| Configuration File | Default Path | Role and Purpose |
-|----------|----------|------------|
-| `system.yaml` | `config/system.yaml` | **Global system configuration**. Controls tools, workspace policy, permissions, and runtime storage. |
-| `model.yaml` | `config/model.yaml` | **Global model configuration**. Every model type explicitly selects a wire adapter and independently configures its model name, credentials, endpoint, and request parameters. |
-| `agent_xxx.yaml` | `applications/<app>/workflows/*.yaml` | **Agent configuration**. Defines role, runtime, required task, optional system prompt, tools, and model type. A top-level Supervisor may also enable [Goal Mode](goal_mode.md); Workers cannot own Goals. |
-| *Application-level system configuration* | `applications/<app>/config/system.yaml` | **Optional application-level override**. Used to override default system behaviors for specific applications (e.g., modifying tool access control or replacing default tools). |
-| *Application-level model configuration* | `applications/<app>/config/model.yaml` | **Optional model override**. Replaces whole profiles by model name while retaining other project models. |
-
-> For more information, refer to:
-> - [Agent YAML Configuration Reference](agent_config.md)
-> - [System Configuration Reference](system_config.md)
-> - [LLM Configuration Reference](llm_config.md)
+```bash
+loom config show applications/mixed_runtime_validation/workflows/smol_to_pi.yaml
+```
 
 ## 2. Configuration Loading and Merging Hierarchy (Cascade)
 
@@ -49,7 +43,7 @@ When loading an Agent YAML, the system automatically searches upward for its par
 
 #### Level 3: Agent-level Override
 In addition to defining its task and optional system prompt, an Agent YAML can override selected system configurations. The whitelisted fields that support override (`_WORKFLOW_OVERLAY_KEYS`) are:
-- `system`, `runtime_options`, `context_engine`, `tool_access_control`, `tools`, `shell_settings`, `default_toolsets`, `toolsets`, `mcp_servers`, `self_learning`, `hooks`.
+- `system`, `runtime_options`, `context_engine`, `tool_access_control`, `tools`, `tool_metadata`, `tool_output_limits`, `skills`, `shell_settings`, `default_toolsets`, `toolsets`, `mcp_servers`, `self_learning`, `hooks`.
 
 `context_engine` is intentionally small. It is enabled by the task runtime and uses the task-scoped checkpoint context store; normal overrides should only tune:
 
@@ -63,7 +57,7 @@ Do not add a second retrieval path or a disable switch around ContextEngine. Lar
 
 ### Runtime storage ownership
 
-Application `config/system.yaml` may override `logging` and `runtime.trace` for that application. Runtime storage and retention remain project-only, preserving one task-discovery boundary per process. Agent YAML cannot override `runtime` or `logging`.
+Application `config/system.yaml` may override `logging` and `trace` for that application. Runtime storage and retention remain project-only, preserving one task-discovery boundary per process. Agent YAML cannot override `runtime` or `logging`.
 
 Isolated subprocesses may override the complete runtime home with `AGENTLOOM_RUNTIME_ROOT`; the override never moves self-learning alone.
 
@@ -87,27 +81,39 @@ Every attempt writes `.agentloom/runs/<application_id>/<run_id>/{manifest.json,l
 
 File logging follows `logging.file_enabled` and is bounded by size/backup count. `loom run --no-file-log` disables only the current attempt's file log; it does not disable checkpoints or Shell audit. `loom clean-runtime` applies run retention within the canonical runtime home.
 
-## 3. Complete Isolation of LLM Configuration
+## 3. Models and extensions
 
-In AgentLoom, **LLM configuration (`model.yaml`) is physically isolated from system configuration (`system.yaml`)**.
+Each level loads `model` from `system.yaml` and applies field overrides from its private `model.local.yaml`. An Application profile replaces the entire project profile of the same name, including its credentials. Other profiles and an unspecified `model.default_model_type` are inherited. Cross-Application Workers use their own Application's catalog. The Agent selects a profile with `model_type` and an execution engine with `agent_runtime`.
 
-### Why Isolation?
-- **Prevent leakage**: Ensures sensitive `api_key` values are not accidentally written into business Agent configurations.
-- **Single responsibility**: Agents only need to focus on what they should do, not on the model's underlying network request parameters.
-- **Independent schema**: System configuration uses `RootSettings` validation, while model configuration uses `LLMConfig` validation.
+Declare Worker paths relative to the Application root. A role name identifies a Worker and its concurrency limit. This setting does not change the size of an input batch.
 
-### Isolation Mechanism
-1. **Write interception**: When loading `system.yaml` or Agent YAML, the system actively filters out three top-level fields: `model`, `llm`, `langfuse`, and prints a warning.
-2. **Association via `model_type`**: An Agent only specifies `model_type: "powerful"` (model classification label) in its configuration.
-3. **Parameter lookup chain**:
-   After `model_type` has been resolved, parameter lookup order is:
-   `models[model_type].parameter` → `built-in code default values`.
-   If neither the Agent YAML nor `model.default_model_type` provides a model type, the model call fails fast with `ValueError`.
+```yaml
+# Application config/system.yaml
+agents:
+  review:
+    path: workflows/worker_agents/pi_reader.yaml
+    concurrency: 3
+trace:
+  backend: local
+```
 
-Every model type, including `summary`, must also declare `adapter`. Supported
-values are `openai_chat`, `openai_responses`, and `anthropic_messages`.
-`model` is an opaque name passed to LiteLLM: AgentLoom neither infers the wire
-protocol from its prefix nor falls back to another adapter.
+Tools and [hooks](hooks.md) can point directly to trusted, importable Python functions in the Agent YAML. A Run shares one trace recorder across its Agents. Choose `trace.backend: local` to record locally or `trace.backend: "off"` to disable tracing. To customize recording, replace the backend entry with a factory in project or Application `system.yaml`.
+
+```yaml
+trace:
+  module: my_app.extensions.trace
+  function: create_trace_backend
+```
+
+```python
+# my_app/extensions/trace.py
+from agentloom.execution.observability import TraceRecorder
+
+def create_trace_backend(context):
+    return TraceRecorder(context)
+```
+
+The example reproduces local recording. For other behavior, return a `TraceRecorder` subclass bound to the supplied context. The framework creates and closes it once per Run. Do not combine `backend` with a factory, declare `trace` alongside `runtime.trace` in the same file, or set trace policy in an Agent YAML.
 
 ## 4. Global C Singleton (Unified Access)
 
