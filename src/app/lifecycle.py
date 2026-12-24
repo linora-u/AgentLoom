@@ -198,23 +198,27 @@ class ApplicationRunLifecycle:
             get_logger,
             initialize_run_logger,
         )
-        from agentloom.execution.observability import RunTrace, bind_trace_recorder
+        from agentloom.execution.observability import RunTrace, TraceRecorder, bind_trace_recorder
         from agentloom.execution.presentation import StepPresenter
         builder = LoggingConfigBuilder().apply_mapping(effective_config.get('logging', {}), source='effective logging config')
         from agentloom.app.invocation import bind_runtime_event_sink
         from agentloom.config.config import get_config
         from agentloom.execution.workspace import bind_workspace_project
-        trace_mode = str(
-            effective_config.get("runtime", {}).get("trace", {}).get("mode", "full")
-        )
+        trace = effective_config.get("runtime", {}).get("trace", {})
+        trace_mode = str(trace.get("mode", "full"))
         self._trace_enabled = trace_mode == "full"
         with ExitStack() as stack:
             trace_context = runtime_context if trace_mode == "full" else None
             stack.enter_context(bind_workspace_project(get_config().agent_root))
             stack.enter_context(bind_redaction_policy(effective_config))
             stack.enter_context(bind_run_context(runtime_context))
+            factory = TraceRecorder
+            if trace_context is not None and trace.get("target") is not None:
+                from agentloom.app.imports import load_function
+
+                factory = load_function(**trace["target"])
             recorder = stack.enter_context(
-                bind_trace_recorder(trace_context, exporter=trace_exporter)
+                bind_trace_recorder(trace_context, exporter=trace_exporter, factory=factory)
             )
             stack.enter_context(bind_runtime_event_sink(self.observe_runtime_event))
             backend = initialize_run_logger(

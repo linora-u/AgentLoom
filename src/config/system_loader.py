@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .config_validation import validate_system_snapshot, validate_worker_execution
+from .config_validation import ExtensionTarget, validate_system_snapshot, validate_worker_execution
 from .layered_builder import LayeredConfigBuilder
 from .yaml_loader import load_unique_yaml
 
@@ -57,7 +57,25 @@ def filter_llm_only_top_level_keys(
 
     if config_map and "llm" in config_map:
         raise ValueError(f"{source_name}: use model in system.yaml, not llm")
-    return {k: v for k, v in (config_map or {}).items() if k not in _LLM_ONLY_TOP_LEVEL_KEYS}
+    settings = {k: v for k, v in (config_map or {}).items() if k not in _LLM_ONLY_TOP_LEVEL_KEYS}
+    if "trace" in settings:
+        runtime = settings.get("runtime", {})
+        if not isinstance(runtime, dict) or "trace" in runtime:
+            raise ValueError(f"{source_name}: declare only one of trace and runtime.trace")
+        trace = settings.pop("trace")
+        if isinstance(trace, dict) and set(trace) == {"backend"}:
+            backend = "off" if trace["backend"] is False else trace["backend"]
+            if backend not in ("local", "off"):
+                raise ValueError(f"{source_name}: trace.backend must be local or off")
+            policy = {"mode": "full" if backend == "local" else "off"}
+        else:
+            try:
+                target = ExtensionTarget.model_validate(trace)
+            except ValueError as exc:
+                raise ValueError(f"{source_name}: trace requires backend or module + function") from exc
+            policy = {"mode": "full", "target": target.model_dump()}
+        settings["runtime"] = {**runtime, "trace": policy}
+    return settings
 
 
 def load_project_system_config(

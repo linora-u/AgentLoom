@@ -227,11 +227,34 @@ class ToolAccessControlSettings(BaseModel):
     path_validation: list[PathValidationRule] = Field(default_factory=list)
 
 
+class ExtensionTarget(BaseModel):
+    """An explicit import reference. Validation must never execute extension code."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    module: str
+    function: str
+
+    @field_validator("module", "function")
+    @classmethod
+    def _identifier(cls, value: str, info: ValidationInfo) -> str:
+        parts = value.split(".") if info.field_name == "module" else [value]
+        if not all(part.isidentifier() for part in parts):
+            raise ValueError(f"Invalid Python {info.field_name} name")
+        return value
+
+
 class TraceSettings(BaseModel):
     """Persistence policy for model, Tool and execution Trace payloads."""
 
     model_config = ConfigDict(extra="forbid")
     mode: Literal["full", "off"] = "full"
+    target: ExtensionTarget | None = None
+
+    @model_validator(mode="after")
+    def _active_target(self) -> TraceSettings:
+        if self.mode == "off" and self.target is not None:
+            raise ValueError("A disabled trace cannot specify a recording function")
+        return self
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -376,22 +399,6 @@ class WorkerConcurrencySettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     concurrency: int = Field(default=1, gt=0, strict=True)
-
-
-class ExtensionTarget(BaseModel):
-    """An explicit import reference. Validation must never execute extension code."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    module: str
-    function: str
-
-    @field_validator("module", "function")
-    @classmethod
-    def _identifier(cls, value: str, info: ValidationInfo) -> str:
-        parts = value.split(".") if info.field_name == "module" else [value]
-        if not all(part.isidentifier() for part in parts):
-            raise ValueError(f"Invalid Python {info.field_name} name")
-        return value
 
 
 class AgentRoleSettings(BaseModel):

@@ -81,7 +81,7 @@ _WORKFLOW_OVERLAY_KEYS = {
     "hooks",
     "skills",
 }
-_GLOBAL_ONLY_TOP_LEVEL_KEYS = {"runtime", "logging"}
+_GLOBAL_ONLY_TOP_LEVEL_KEYS = {"runtime", "logging", "trace"}
 
 logger = logging.getLogger(__name__)
 

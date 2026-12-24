@@ -1107,3 +1107,88 @@ def test_durable_tool_reference_pages_utf8_content_without_loss(platform_project
         context_engine={"min_chars": 1000, "preview_max_chars": 100},
     )
     assert result.output == payload
+
+
+def create_run_trace(context):
+    from agentloom.execution.observability import TraceRecorder
+
+    class Recorder(TraceRecorder):
+        def record_agent_start(self, **fields):
+            (context.run_dir / "started").write_text(context.run_id)
+            return super().record_agent_start(**fields)
+
+        def close(self):
+            with (context.run_dir / "closed").open("a") as stream:
+                stream.write(context.run_id)
+            super().close()
+
+    return Recorder(context)
+
+
+def test_system_trace_selects_one_backend_per_run_and_closes_it(platform_project):
+    from agentloom.app.application import Application
+    from agentloom.execution.observability import get_current_trace_recorder, inspect_run
+
+    root, workflow, _, _, run = platform_project
+    project = root / "config/system.yaml"
+    settings = yaml.safe_load(project.read_text())
+    settings["trace"] = {"backend": "off"}
+    project.write_text(yaml.safe_dump(settings))
+    assert run().run.trace_dir is None
+    app = workflow.parents[1]
+    path = app / "config/system.yaml"
+    path.parent.mkdir(exist_ok=True)
+    target = {"module": __name__, "function": "create_run_trace"}
+    path.write_text(yaml.safe_dump({"trace": target}))
+    result = run()
+    assert (result.run.run_dir / "started").read_text() == result.run.run_id
+    assert (result.run.run_dir / "closed").read_text() == result.run.run_id
+    with inspect_run(result.run) as trace:
+        assert trace.events()
+    with Application.open(app, project_root=root, file_logging=False) as owner:
+        assert get_current_trace_recorder().context is owner.runtime_context
+        assert not (owner.run.run_dir / "closed").exists()
+    assert (owner.run.run_dir / "closed").read_text() == owner.run.run_id
+    assert get_current_trace_recorder() is None
+
+    settings["trace"] = target
+    project.write_text(yaml.safe_dump(settings))
+    for backend in ("local", "off"):
+        path.write_text(yaml.safe_dump({"trace": {"backend": backend}}))
+        info = run().run
+        assert (info.trace_dir is not None) == (backend == "local")
+        assert not (info.run_dir / "closed").exists()
+
+
+@pytest.mark.parametrize("invalid", [
+    {"trace": {"backend": "cloud"}}, {"trace": {"module": "missing"}},
+    {"trace": {"backend": "off", "module": "bad", "function": "bad"}},
+    {"trace": {"backend": "local"}, "runtime": {"trace": {"mode": "off"}}},
+])
+def test_invalid_or_competing_trace_policy_fails_before_execution(tmp_path, invalid):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/system.yaml").write_text(yaml.safe_dump(invalid))
+    with pytest.raises(ValueError, match="trace"):
+        load_project_config(tmp_path)
+
+
+def invalid_recorder(context):
+    return object()
+
+
+def test_trace_factory_cannot_silently_disable_recording_or_capture_another_run(platform_project):
+    from agentloom.app.application import Application
+    from agentloom.execution.observability import get_current_trace_recorder
+
+    root, workflow, _, _, run = platform_project
+    app = workflow.parents[1]
+    path = app / "config/system.yaml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(yaml.safe_dump({"trace": {"module": __name__, "function": "invalid_recorder"}}))
+    with pytest.raises(TypeError, match="TraceRecorder"):
+        with Application.open(app, project_root=root, file_logging=False):
+            pytest.fail("invalid recorder was accepted")
+    assert get_current_trace_recorder() is None
+    path.write_text("{}")
+    with pytest.raises((ValueError, ApplicationRunError), match="trace"):
+        run(trace={"backend": "off"})
