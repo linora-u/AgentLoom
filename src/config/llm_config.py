@@ -1,5 +1,5 @@
 """
-Independent Parsing for LLM Configuration (model.yaml)
+Isolated model catalogs for project and Application settings.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from agentloom.config.defaults import (
 )
 from agentloom.config.model_adapters import MODEL_ADAPTERS, AdapterKind
 from agentloom.config.output_budget import UNSET_BUDGET, input_plan, positive_budget, resolve_cap
+from agentloom.config.system_loader import load_config_mapping, public_catalog
 from agentloom.config.yaml_loader import load_unique_yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -169,6 +170,24 @@ class LLMConfig(BaseModel):
     models: dict[str, LlmModelTypeSettings] = Field(default_factory=dict)
 
     @classmethod
+    def from_directory(
+        cls, directory: Path, *, base: LLMConfig | None = None,
+        system: dict[str, Any] | None = None,
+    ) -> LLMConfig:
+        """Read one catalog, replacing entire inherited profiles before private patches."""
+        document = load_config_mapping(directory / "system.yaml") if system is None else system
+        legacy = directory / "model.yaml"
+        cls._check_filename_migration(legacy)
+        if legacy.exists() or legacy.is_symlink():
+            if "model" in document or "langfuse" in document:
+                raise ValueError(f"{directory}: conflicting model sources in system.yaml and model.yaml")
+            raw = load_config_mapping(legacy, require_exists=True)
+        else:
+            raw = public_catalog(document)
+        catalog = cls.from_dict(raw) if base is None else base.overlay(raw)
+        return catalog.patch_from_yaml(directory / "model.local.yaml")
+
+    @classmethod
     def load_from_yaml(cls, path: Path) -> LLMConfig:
         cls._check_filename_migration(path)
         if not path.exists():
@@ -199,8 +218,10 @@ class LLMConfig(BaseModel):
         # Build models dict
         models: dict[str, LlmModelTypeSettings] = {}
         for k, v in model_raw.items():
-            if k in _RESERVED_MODEL_KEYS or not isinstance(v, dict):
+            if k in _RESERVED_MODEL_KEYS:
                 continue
+            if not isinstance(k, str) or not k.strip() or not isinstance(v, dict):
+                raise ValueError("Each named model profile must be a mapping with a non-empty name")
 
             resolved_base_url = v.get("base_url") or ""
             resolved_api_key = v.get("api_key") or ""
@@ -319,21 +340,30 @@ class LLMConfig(BaseModel):
         self._check_filename_migration(path)
         if not path.exists():
             return self.model_copy(deep=True)
-        raw = load_unique_yaml(path.read_text(encoding="utf-8")) or {}
+        return self.overlay(load_config_mapping(path))
+
+    def overlay(self, raw: dict[str, Any]) -> LLMConfig:
         overlay = self.from_dict(raw)
         changes: dict[str, Any] = {"models": {**self.models, **overlay.models}}
         if "default_model_type" in raw.get("model", {}):
             changes["default_model_type"] = overlay.default_model_type
+        if "langfuse" in raw:
+            changes["langfuse"] = overlay.langfuse
         return self.model_copy(deep=True, update=deepcopy(changes))
 
     def patch_from_yaml(self, path: Path) -> LLMConfig:
         """Patch fields of named profiles without copying public model settings."""
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
             return self.model_copy(deep=True)
-        raw = load_unique_yaml(path.read_text(encoding="utf-8")) or {}
-        if not isinstance(raw, dict) or set(raw) != {"model"}:
-            raise ValueError(f"{path.name} must contain only a model mapping")
-        patches = raw["model"]
+        raw = load_config_mapping(path, require_exists=True)
+        if not raw or set(raw) - {"model", "langfuse"}:
+            raise ValueError(f"{path.name} must contain only a model mapping or langfuse credentials")
+        changes = {}
+        if "langfuse" in raw:
+            if not isinstance(raw["langfuse"], dict):
+                raise ValueError(f"{path.name} langfuse must be a mapping")
+            changes["langfuse"] = LangfuseSettings.model_validate({**self.langfuse.model_dump(), **raw["langfuse"]})
+        patches = raw.get("model", {})
         if not isinstance(patches, dict):
             raise ValueError(f"{path.name} model must be a mapping")
         models = dict(self.models)
@@ -359,7 +389,7 @@ class LLMConfig(BaseModel):
                         merged.pop("input_token_reserve", None)
                         merged.pop("input_reserve_source", None)
             models[name] = self.from_dict({"model": {name: merged}}).models[name]
-        return self.model_copy(deep=True, update={"models": deepcopy(models)})
+        return self.model_copy(deep=True, update={**changes, "models": deepcopy(models)})
 
     def validate_runtime(self, runtime_id: str, options: dict[str, Any]) -> None:
         """Only smol smart compression requires a separate summary profile."""

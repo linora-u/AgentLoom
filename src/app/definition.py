@@ -627,7 +627,7 @@ def read_agent_definition(path: Path, *, cache: AgentDefinitionCache | None = No
 def model_types(project_root: Path) -> tuple[str, dict[str, object]]:
     """Return the catalog used by model selection, without constructing a model."""
     try:
-        return model_catalog(LLMConfig.load_from_yaml(project_root / "config/model.yaml"))
+        return model_catalog(LLMConfig.from_directory(project_root / "config"))
     except (OSError, UnicodeError, yaml.YAMLError, TypeError, ValueError):
         return "", {}
 
@@ -740,6 +740,9 @@ def _walk_definitions(
             if base is not None:
                 try:
                     captured_application_config = application_config
+                    if (application_config is not None and
+                            configuration_root(path, project_root) != configuration_root(source_path, project_root)):
+                        captured_application_config = None
                     if path_is_pinned and captured_application_config is None:
                         if snapshot_session is None:
                             raise ValueError("Pinned Application inspection requires a snapshot session")

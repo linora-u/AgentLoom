@@ -378,6 +378,23 @@ class WorkerConcurrencySettings(BaseModel):
     concurrency: int = Field(default=1, gt=0, strict=True)
 
 
+class AgentRoleSettings(BaseModel):
+    """A named Application Worker and its queue capacity."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    path: str
+    concurrency: int = Field(gt=0, strict=True)
+
+    @field_validator("path")
+    @classmethod
+    def _canonical_path(cls, value: str) -> str:
+        path = Path(value)
+        if (path.is_absolute() or ".." in path.parts or "\\" in value or
+                value != path.as_posix() or path.suffix not in {".yaml", ".yml"}):
+            raise ValueError("agents paths must be canonical Application-relative YAML paths")
+        return value
+
+
 class WorkerExecutionSettings(BaseModel):
     """System-level finite Worker execution policy, never an Agent YAML setting."""
 
@@ -409,7 +426,36 @@ def validate_worker_execution(
     return settings
 
 
-class RootSettings(BaseModel):
+class ApplicationWorkers(BaseModel):
+    """Compile role names into the existing path-keyed policy for maps and queues."""
+
+    worker_execution: WorkerExecutionSettings = Field(default_factory=WorkerExecutionSettings)
+    agents: dict[str, AgentRoleSettings] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_agents(self) -> ApplicationWorkers:
+        if "agents" in self.model_fields_set:
+            if "workers" in self.worker_execution.model_fields_set:
+                raise ValueError("Declare either agents or worker_execution.workers, not both")
+            capacities: dict[str, int] = {}
+            for name, agent in self.agents.items():
+                if not name.strip():
+                    raise ValueError("agents names must be non-empty")
+                if capacities.setdefault(agent.path, agent.concurrency) != agent.concurrency:
+                    raise ValueError(f"Conflicting concurrency for shared Agent path {agent.path}")
+        return self
+
+    def execution_policy(self) -> WorkerExecutionSettings:
+        if "agents" not in self.model_fields_set:
+            return self.worker_execution
+        workers = {
+            role.path: WorkerConcurrencySettings(concurrency=role.concurrency)
+            for role in self.agents.values()
+        }
+        return self.worker_execution.model_copy(update={"workers": workers})
+
+
+class RootSettings(ApplicationWorkers):
     model_config = ConfigDict(extra="allow")
     system: SystemSettings = Field(default_factory=SystemSettings)
     tool_access_control: ToolAccessControlSettings = Field(default_factory=ToolAccessControlSettings)
@@ -427,7 +473,6 @@ class RootSettings(BaseModel):
     self_learning: SelfLearningSettings = Field(default_factory=SelfLearningSettings)
     hooks: dict[str, Any] = Field(default_factory=dict)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
-    worker_execution: WorkerExecutionSettings = Field(default_factory=WorkerExecutionSettings)
     harnessing: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("harnessing", mode="before")

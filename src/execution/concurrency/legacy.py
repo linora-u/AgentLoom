@@ -70,7 +70,7 @@ def execute_legacy_batch(tasks: Sequence[dict], *, concurrency=None, source_path
         identity = (Path(source_path).relative_to(app.application_root).as_posix()
                     if source_path and Path(source_path).is_relative_to(app.application_root) else f'legacy/{name}')
         execution = resolve_worker_execution(identity, project=app.project_config.raw.get('worker_execution'),
-            application=app.application_config.get('worker_execution'), concurrency=concurrency)
+            application=app.worker_execution, concurrency=concurrency)
 
         def progress(event: BatchEvent):
             if event.outcome is not None and on_progress is not None:
