@@ -200,6 +200,7 @@ config/llm.yaml
 model.yaml
 llm.yaml
 applications/web_search/config/.mcp.anysearch.json
+applications/floo_app_builder/config/.mcp.floo.json
 applications/test_demo/config/.mcp.anysearch.json
 model.local.yaml
 applications/news_agent/config/.mcp.anysearch.json

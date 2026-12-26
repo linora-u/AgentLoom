@@ -1,0 +1,66 @@
+# ============================================================
+# Floo App Builder - build and run a web app on Floo via MCP
+# File: applications/floo_app_builder/workflows/floo_app_builder_agent.yaml
+#
+# Floo (https://getfloo.com) lets an agent build and run production
+# web apps: hosting, Postgres, auth, scheduled jobs and storage,
+# managed through its remote MCP server.
+#
+# Setup: copy config/.mcp.floo_example.json to config/.mcp.floo.json
+# and replace <your FLOO_KEY> with your Floo API key. The local copy
+# is gitignored and must not be committed; AgentLoom passes MCP
+# headers through literally, so the key goes in that file, not in an
+# environment variable. Docs: https://getfloo.com/docs/guides/mcp
+#
+# Run: loom run applications/floo_app_builder/workflows/floo_app_builder_agent.yaml
+# ============================================================
+
+name: "floo_app_builder"
+agent_runtime: smolagents
+description: "Agent that connects to the Floo MCP server and deploys a small web app"
+
+model_type: "powerful"
+
+mcp_servers:
+  path: "config/.mcp.floo.json"
+  timeout: 30
+  tool_timeout: 120
+  tool_name_prefix: true
+
+tools:
+  - name: "read_file"
+
+system_prompt: "You are an app-building agent connected to the **Floo** MCP server. Floo runs production web apps with managed Postgres, auth, scheduled jobs and storage."
+task: |
+  # Floo MCP App Builder
+
+  You have access to Floo MCP tools (prefixed with `mcp__floo__`).
+
+  ## Step 1: List available tools
+  Print the names of all tools you have access to, especially the Floo
+  MCP tools. If no `mcp__floo__` tools are available, stop and report
+  that the Floo MCP connection failed (check `config/.mcp.floo.json`
+  and the API key in it) instead of inventing a result.
+
+  ## Step 2: Check the account
+  Use the Floo tools to confirm which account/organization you are
+  acting on and list any apps that already exist there.
+
+  ## Step 3: Deploy a minimal app
+  Create and deploy a minimal web app on Floo: a single page that
+  says it was built by an AgentLoom agent through the Floo MCP
+  server, with the current date. Keep it to the smallest app the
+  Floo tools support; do not add a database or scheduled jobs
+  unless the tools require them.
+
+  ## Step 4: Verify and report
+  Confirm the deployment succeeded using the Floo tools, then output
+  a final report with:
+  - Which Floo MCP tools were discovered
+  - The account/organization and existing apps found in Step 2
+  - The new app's name and live URL
+  - Any errors or limitations encountered
+
+runtime_options:
+  max_steps: 20
+  smart_summary: false
